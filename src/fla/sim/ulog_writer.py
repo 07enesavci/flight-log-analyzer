@@ -238,6 +238,28 @@ def write_ulg(sim: SimFlight, path: str, truncate_bytes: int | None = None) -> s
     out = np.zeros((n10, 16))
     out[:, :4] = d["pwm"][i10]
     w.add_data("actuator_outputs", {"timestamp": t10, "noutputs": 4, "output": out})
+    if cfg.esc_telemetry:
+        # PX4 esc_status: iç içe esc_report[8] dizisi; pyulog bunu "esc[k].alan" adlarıyla düzleştirir
+        from fla.sim.flight import esc_series
+
+        te, esc = esc_series(sim)
+        nm = esc["rpm"].shape[1]
+        fields: list[tuple[str, str]] = [("uint64_t", "timestamp"), ("uint8_t", "esc_count")]
+        for m in range(nm):
+            fields += [("int32_t", f"esc[{m}].esc_rpm"), ("float", f"esc[{m}].esc_voltage"),
+                       ("float", f"esc[{m}].esc_current"), ("float", f"esc[{m}].esc_temperature"),
+                       ("uint32_t", f"esc[{m}].esc_errorcount")]  # fmt: skip
+        w.add_format("esc_status", fields)
+        cols: dict[str, Any] = {"timestamp": us(te), "esc_count": nm}
+        for m in range(nm):
+            cols[f"esc[{m}].esc_rpm"] = np.round(esc["rpm"][:, m]).astype(np.int64)
+            cols[f"esc[{m}].esc_voltage"] = esc["volt"][:, m]
+            cols[f"esc[{m}].esc_current"] = esc["curr"][:, m]
+            cols[f"esc[{m}].esc_temperature"] = esc["temp"][:, m]
+            cols[f"esc[{m}].esc_errorcount"] = np.cumsum((esc["err"][:, m] > 5).astype(np.int64)).astype(
+                np.int64
+            )
+        w.add_data("esc_status", cols)
     w.add_data("battery_status", {
         "timestamp": t10, "voltage_v": d["voltage"][i10], "current_a": d["current"][i10],
         "discharged_mah": d["consumed"][i10], "remaining": np.clip(1 - d["consumed"][i10] / cfg.capacity_mah, 0, 1),

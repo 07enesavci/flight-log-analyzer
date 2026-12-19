@@ -308,3 +308,36 @@ def test_batch_sampler_missing_parts(tmp_path: Path) -> None:
     p = tmp_path / "h.bin"
     w.write(p)
     assert load_log(p, use_cache=False).imu_batch is None
+
+
+# ---------------------------------------------------------------------- ESC telemetrisi
+def test_esc_telemetry_bin_and_ulg_match_simulation(tmp_path: Path) -> None:
+    from fla.sim.flight import esc_series
+    from fla.sim.scenarios import get_scenario
+    from fla.sim.ulog_writer import write_ulg
+
+    sc = get_scenario("esc_overheat")
+    sim = sc.simulate(0)
+    t, ref = esc_series(sim)
+    p_bin = sc.write(tmp_path, seed=0)
+    p_ulg = tmp_path / "esc.ulg"
+    write_ulg(sim, str(p_ulg))
+    for p in (p_bin, p_ulg):
+        e = load_log(p, use_cache=False).esc
+        assert e is not None and sorted(e["inst"].unique()) == [0, 1, 2, 3]
+        m3 = e[e["inst"] == 2]
+        assert len(m3) == len(t)
+        # BIN sıcaklığı int16×0.01 (c), ULog float: ikisi de simülasyonla örtüşmeli
+        np.testing.assert_allclose(m3["temp"].to_numpy(), ref["temp"][:, 2], atol=0.02)
+        np.testing.assert_allclose(m3["rpm"].to_numpy(), ref["rpm"][:, 2], atol=1.0)
+        assert float(m3["temp"].max()) > 100
+
+
+def test_esc_absent_and_bad_columns(tmp_path: Path) -> None:
+    from fla.parsers.ardupilot import _esc
+
+    assert _esc({}, 0.0) is None  # type: ignore[arg-type]
+    import pandas as pd
+
+    no_inst = pd.DataFrame({"TimeUS": [1_000_000, 1_100_000], "RPM": [1.0, 2.0]})
+    assert _esc({"ESC": no_inst}, 0.0) is None  # type: ignore[arg-type]

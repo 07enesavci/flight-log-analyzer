@@ -25,11 +25,41 @@ TOPICS = [
     "actuator_outputs", "sensor_combined", "vehicle_magnetometer", "sensor_mag", "estimator_status",
     "estimator_innovation_test_ratios", "system_power", "vehicle_status", "vehicle_air_data", "input_rc",
     "vehicle_imu_status", "vehicle_local_position", "failsafe_flags", "vehicle_land_detected", "mission",
+    "esc_status",
 ]  # fmt: skip
 
 
 class PX4ParseError(ValueError):
     pass
+
+
+_ESC_FIELD = re.compile(r"^esc\[(\d+)\]\.esc_(rpm|voltage|current|temperature)$")
+
+
+def _px4_esc(tp: Any, t0: int) -> pd.DataFrame | None:
+    """``esc_status`` (esc[k].esc_rpm, ...) → uzun biçim ESC tablosu (inst, rpm, volt, curr, temp)."""
+    _, es = tp.get("esc_status")
+    if es is None:
+        return None
+    per: dict[int, dict[str, np.ndarray]] = {}
+    for key, arr in es.items():
+        m = _ESC_FIELD.match(key)
+        if m:
+            name = {"rpm": "rpm", "voltage": "volt", "current": "curr", "temperature": "temp"}[m.group(2)]
+            per.setdefault(int(m.group(1)), {})[name] = np.asarray(arr, dtype=np.float64)
+    if not per:
+        return None
+    count = int(np.max(es["esc_count"])) if "esc_count" in es else len(per)
+    t = (es["timestamp"].astype(np.float64) - t0) / 1e6
+    parts = []
+    for k in sorted(per):
+        if k >= max(count, 1):
+            continue  # kullanılmayan esc_report yuvaları
+        d = per[k]
+        parts.append(pd.DataFrame({"inst": k, **d}, index=pd.Index(t, name="t")))
+    if not parts:
+        return None
+    return pd.concat(parts).sort_index(kind="stable")
 
 
 def _q_to_euler(q0: np.ndarray, q1: np.ndarray, q2: np.ndarray, q3: np.ndarray) -> tuple[np.ndarray, ...]:
@@ -244,6 +274,8 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:
                     )
                     vib = pd.merge_asof(vib, cdf, left_index=True, right_index=True, direction="backward")
             flight.vibration = vib
+
+    flight.esc = _px4_esc(tp, t0)
 
     # ---------------------------------------------------------------- pusula
     mags = []

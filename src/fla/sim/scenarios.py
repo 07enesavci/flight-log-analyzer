@@ -130,12 +130,10 @@ SCENARIOS: list[Scenario] = [
              expected={"BAT_SAG"}, forbidden={"GPS_FIX_LOST", "VIB_HIGH_Z", "MOT_IMBALANCE"}),
     Scenario(23, "esc_overheat", "ESC aşırı ısınması", lambda s: _hover(
         s, esc_telemetry=True, faults=[Fault("esc_overheat", t_start=15.0, magnitude=112.0, params={"motor": 3})]),
-        expected={"ESC_TEMP_HIGH"}, forbidden={"ESC_RPM_DROPOUT", "ESC_RPM_IMBALANCE", "GPS_FIX_LOST"},
-        ardupilot_only={"ESC_TEMP_HIGH"}),
+        expected={"ESC_TEMP_HIGH"}, forbidden={"ESC_RPM_DROPOUT", "ESC_RPM_IMBALANCE", "GPS_FIX_LOST"}),
     Scenario(24, "esc_desync", "ESC senkron kaybı (desync)", lambda s: _hover(
         s, esc_telemetry=True, faults=[Fault("esc_desync", t_start=40.0, t_end=41.2, params={"motor": 2})]),
-        expected={"ESC_RPM_DROPOUT"}, forbidden={"ESC_TEMP_HIGH", "ESC_TELEM_ERRORS", "GPS_FIX_LOST"},
-        ardupilot_only={"ESC_RPM_DROPOUT"}),
+        expected={"ESC_RPM_DROPOUT"}, forbidden={"ESC_TEMP_HIGH", "ESC_TELEM_ERRORS", "GPS_FIX_LOST"}),
 ]  # fmt: skip
 
 SCENARIOS_BY_NAME = {s.name: s for s in SCENARIOS}

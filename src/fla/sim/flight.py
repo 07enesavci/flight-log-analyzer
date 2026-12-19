@@ -974,8 +974,8 @@ def write_bin(sim: SimFlight, path: str, truncate_bytes: int | None = None) -> s
     return path
 
 
-def _write_esc(w: Any, sim: SimFlight, us: Any) -> None:
-    """ESC telemetrisi (ArduPilot AP_ESC_Telem 'ESC' mesajı), 10 Hz, motor başına.
+def esc_series(sim: SimFlight) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """ESC telemetri sinyalleri, 10 Hz: ``(t, {"rpm","volt","curr","temp","err"})``; her dizi (n, motor).
 
     RPM motor komutuyla orantılıdır; sıcaklık motor akımıyla birinci dereceden ısınır.
     Arızalar: ``esc_overheat`` (motor ``params.motor`` sıcaklığı ``magnitude`` °C'ye tırmanır),
@@ -983,39 +983,50 @@ def _write_esc(w: Any, sim: SimFlight, us: Any) -> None:
     """
     cfg, d = sim.cfg, sim.data
     rng = np.random.default_rng(cfg.seed + 7919)
-    w.add_format("ESC", "QBffffcfcf", "TimeUS,Instance,RPM,RawRPM,Volt,Curr,Temp,CTot,MotTemp,Err")
     i10 = _decimate(sim, 10.0)
     t = sim.t[i10]
+    n = len(t)
     armed = d["armed"][i10] > 0.5
-    thr_m = np.clip((d["pwm"][i10] - 1000.0) / 1000.0, 0.0, 1.0)  # (n, 4)
+    thr_m = np.clip((d["pwm"][i10] - 1000.0) / 1000.0, 0.0, 1.0)  # (n, motor)
+    nm = thr_m.shape[1]
     tot = np.maximum(d["current"][i10], 0.0)
     share = thr_m**1.5 / np.maximum((thr_m**1.5).sum(axis=1, keepdims=True), 1e-6)
     hot = cfg.fault("esc_overheat")
     desync = cfg.fault("esc_desync")
     dt = 0.1
-    for k in range(thr_m.shape[1]):
-        rpm = np.where(armed, 1200.0 + 9800.0 * thr_m[:, k], 0.0) * (1 + rng.normal(0, 0.01, len(t)))
-        curr = tot * share[:, k]
-        temp = np.empty(len(t))
+    rpm = np.where(armed[:, None], 1200.0 + 9800.0 * thr_m, 0.0) * (1 + rng.normal(0, 0.01, (n, nm)))
+    curr = tot[:, None] * share
+    temp = np.empty((n, nm))
+    err = np.abs(rng.normal(0.3, 0.2, (n, nm)))
+    for k in range(nm):
         temp_c = 28.0
-        target_hot = None
-        if hot is not None and int(hot.params.get("motor", 1)) - 1 == k:
-            target_hot = float(hot.magnitude)
-        for i in range(len(t)):
-            target = 28.0 + 2.2 * curr[i]
-            if target_hot is not None and t[i] >= hot.t_start:  # type: ignore[union-attr]
+        target_hot = (
+            float(hot.magnitude) if hot is not None and int(hot.params.get("motor", 1)) - 1 == k else None
+        )
+        for i in range(n):
+            target = 28.0 + 2.2 * curr[i, k]
+            if target_hot is not None and hot is not None and t[i] >= hot.t_start:
                 target = target_hot
             temp_c += (target - temp_c) * dt / 25.0  # ~25 s zaman sabiti
-            temp[i] = temp_c
-        err = np.abs(rng.normal(0.3, 0.2, len(t)))
+            temp[i, k] = temp_c
         if desync is not None and int(desync.params.get("motor", 1)) - 1 == k:
             m = (t >= desync.t_start) & (t <= (desync.t_end or desync.t_start + 1.5))
-            rpm = np.where(m, 0.0, rpm)
-            err = np.where(m, 60.0, err)
+            rpm[m, k] = 0.0
+            err[m, k] = 60.0
+    volt = np.repeat(d["voltage"][i10][:, None], nm, axis=1)
+    return t, {"rpm": rpm, "volt": volt, "curr": curr, "temp": temp, "err": err}
+
+
+def _write_esc(w: Any, sim: SimFlight, us: Any) -> None:
+    """ESC telemetrisi (ArduPilot AP_ESC_Telem 'ESC' mesajı), motor başına."""
+    w.add_format("ESC", "QBffffcfcf", "TimeUS,Instance,RPM,RawRPM,Volt,Curr,Temp,CTot,MotTemp,Err")
+    t, e = esc_series(sim)
+    for k in range(e["rpm"].shape[1]):
         w.add_records(
             "ESC",
-            {"TimeUS": us(t) + 50 * k, "Instance": k, "RPM": rpm, "RawRPM": rpm, "Volt": d["voltage"][i10],
-             "Curr": curr, "Temp": temp, "CTot": np.cumsum(curr) * dt / 3.6, "MotTemp": temp - 5.0, "Err": err},
+            {"TimeUS": us(t) + 50 * k, "Instance": k, "RPM": e["rpm"][:, k], "RawRPM": e["rpm"][:, k],
+             "Volt": e["volt"][:, k], "Curr": e["curr"][:, k], "Temp": e["temp"][:, k],
+             "CTot": np.cumsum(e["curr"][:, k]) * 0.1 / 3.6, "MotTemp": e["temp"][:, k] - 5.0, "Err": e["err"][:, k]},
         )  # fmt: skip
 
 

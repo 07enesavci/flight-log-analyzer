@@ -51,7 +51,7 @@ Seviyeler:
 
 ## ESC telemetrisi (`esc`)
 
-**Veri:** ArduPilot `ESC` mesajı (DShot/BLHeli_32/AM32/KISS telemetrisi: RPM, voltaj, akım, sıcaklık, hata oranı). ESC telemetrisi yoksa modül atlanır.
+**Veri:** ArduPilot `ESC` mesajı veya PX4 `esc_status` konusu (DShot/BLHeli_32/AM32/KISS telemetrisi: RPM, voltaj, akım, sıcaklık, hata oranı). ESC telemetrisi yoksa modül atlanır.
 
 | Kod | Seviye | Kural |
 |---|---|---|
