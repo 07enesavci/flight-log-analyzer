@@ -72,6 +72,12 @@ Türkçe yapay zekâ özeti ve `fla ask` için yerel bir dil modeli gerekir. Ver
    fla ask ucus.bin "Bu uçuşta en ciddi sorun neydi?"
    ```
 
+İsteğe bağlı: bilgi notlarında anlamsal arama için çok dilli bir gömme modeli indirin. Varsa otomatik kullanılır, yoksa TF-IDF araması yeterlidir:
+
+```bash
+ollama pull bge-m3            # ~1.2 GB; alternatif: nomic-embed-text
+```
+
 LM Studio, llama.cpp veya vLLM gibi OpenAI uyumlu bir sunucu kullanıyorsanız:
 
 ```bash
@@ -90,6 +96,8 @@ $env:FLA_LLM_BACKEND="openai"; $env:FLA_LLM_URL="http://localhost:1234/v1"
 | `FLA_MODEL_DIR` | ML model klasörü |
 | `FLA_LLM_BACKEND`, `FLA_LLM_URL`, `FLA_LLM_MODEL`, `FLA_LLM_TIMEOUT` | LLM ayarları |
 | `FLA_RAG_DIR` | LLM'e verilecek ek bilgi notları (`.md`) klasörü |
+| `FLA_RAG_EMBED_MODEL` | RAG gömme modeli (varsayılan: sunucuda varsa bge-m3, nomic-embed-text...; boş = kapalı) |
+| `FLA_RAG_EMBED` | `0` verilirse gömme kullanılmaz, yalnızca TF-IDF |
 | `FLA_API_MAX_MB` | REST API yükleme sınırı (varsayılan 512 MB) |
 
 ## Sorun giderme

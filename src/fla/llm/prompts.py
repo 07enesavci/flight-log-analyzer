@@ -66,27 +66,32 @@ def result_context(result: Any, max_findings: int = 25) -> dict[str, Any]:
     }
 
 
-def _messages(result: Any, task: str, query_for_rag: str) -> list[dict[str, str]]:
+def _messages(
+    result: Any, task: str, query_for_rag: str, client: Any = None
+) -> tuple[list[dict[str, str]], str]:
+    """LLM mesajları ve modele verilen bilgi notları (uydurma sayı kontrolünde kullanılır)."""
     ctx = result_context(result)
     codes = [f.code for f in result.findings]
-    notes = context_for(query_for_rag, codes=codes)
+    notes = context_for(query_for_rag, codes=codes, client=client)
     user = (
         f"ANALİZ VERİSİ (JSON):\n{json.dumps(ctx, ensure_ascii=False, indent=1)}\n\n"
         f"BİLGİ NOTLARI:\n{notes or '(yok)'}\n\n"
         f"GÖREV: {task}"
     )
-    return [{"role": "system", "content": SYSTEM_TR}, {"role": "user", "content": user}]
+    return [{"role": "system", "content": SYSTEM_TR}, {"role": "user", "content": user}], notes
 
 
 NUM_RE = re.compile(r"(?<![\w.])-?\d+(?:[.,]\d+)?")
 
 
-def unsupported_numbers(answer: str, result: Any) -> list[str]:
-    """Yanıtta geçen ama analiz bağlamında hiç bulunmayan sayılar (olası uydurma)."""
+def unsupported_numbers(answer: str, result: Any, notes: str | None = None) -> list[str]:
+    """Yanıtta geçen ama analiz bağlamında (ve modele verilen notlarda) bulunmayan sayılar (olası uydurma)."""
     ctx_text = json.dumps(result_context(result, max_findings=200), ensure_ascii=False)
     ctx_text += " " + context_for(
         " ".join(f.code for f in result.findings), [f.code for f in result.findings]
     )
+    if notes:
+        ctx_text += " " + notes
     ctx_nums = {n.replace(",", ".") for n in NUM_RE.findall(ctx_text)}
     ctx_vals = set()
     for n in ctx_nums:
@@ -107,8 +112,8 @@ def unsupported_numbers(answer: str, result: Any) -> list[str]:
     return sorted(set(bad))
 
 
-def _with_check(text: str, result: Any) -> str:
-    bad = unsupported_numbers(text, result)
+def _with_check(text: str, result: Any, notes: str | None = None) -> str:
+    bad = unsupported_numbers(text, result, notes)
     if bad:
         text += "\n\nNot: Yanıttaki şu sayılar analiz verisinde bulunamadı, doğrulayın: " + ", ".join(
             bad[:10]
@@ -122,9 +127,11 @@ def summarize(result: Any, client: Any) -> str:
         "önem sırasıyla ve olası nedenleri, (3) önerilen adımlar numaralı liste halinde. En fazla 350 kelime."
     )
     q = " ".join(f"{f.code} {f.title}" for f in result.findings[:10]) or "normal uçuş"
-    return _with_check(client.chat(_messages(result, task, q)), result)
+    msgs, notes = _messages(result, task, q, client)
+    return _with_check(client.chat(msgs), result, notes)
 
 
 def answer_question(result: Any, question: str, client: Any) -> str:
     task = f"Kullanıcının sorusunu yanıtla. Soru: {question}"
-    return _with_check(client.chat(_messages(result, task, question)), result)
+    msgs, notes = _messages(result, task, question, client)
+    return _with_check(client.chat(msgs), result, notes)

@@ -11,7 +11,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [Se
 - **Sağlık analizleri:** titreşim (+FFT ve notch önerisi), batarya, motorlar, GPS, pusula, tutum/PID, EKF, güç, olaylar.
 - **Güvenlik analizleri:** GPS aldatma belirtileri, komut denetimi, mod değişikliği analizi; ayrı risk seviyesi.
 - **ML:** pencere tabanlı öznitelikler; Isolation Forest, One-Class SVM, autoencoder (sklearn) ve isteğe bağlı LSTM autoencoder (PyTorch); kural/ML/hibrit değerlendirmesi (`fla ml evaluate`).
-- **LLM:** Ollama ve OpenAI uyumlu yerel sunucular, TF-IDF RAG, uydurma sayı kontrolü, `fla ask`.
+- **LLM:** Ollama ve OpenAI uyumlu yerel sunucular, hibrit RAG (TF-IDF + isteğe bağlı bge-m3/nomic gömme), uydurma sayı kontrolü, `fla ask`.
 - **Sürü analizi:** GPS zamanıyla senkronizasyon, mesafe matrisi, ayrılma ihlali, formasyon hatası, filo raporu.
 - **Raporlar:** tek dosyalık çevrimdışı HTML (bulguya tıkla → grafik yakınlaştır), PDF, JSON, folium haritası, 3B uçuş yolu; sürü raporunda animasyonlu tekrar.
 - **Arayüzler:** typer/rich CLI, Streamlit web arayüzü, FastAPI REST servisi, Docker.

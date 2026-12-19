@@ -135,3 +135,109 @@ def test_rag_extra_dir(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:  # ty
         monkeypatch.delenv("FLA_RAG_DIR")
         rag.load_chunks.cache_clear()
         rag._index.cache_clear()
+
+
+# ---------------------------------------------------------------------- gömme (embedding) ile hibrit RAG
+_SYN = [("batarya", "akü", "pil", "gerilim", "voltaj", "hücre"), ("titreşim", "sarsıntı"), ("pusula", "manyetik"),
+        ("gps", "uydu"), ("motor", "esc")]  # fmt: skip
+
+
+def _fake_vec(text: str) -> list[float]:
+    t = text.lower()
+    return [float(sum(t.count(w) for w in group)) + 0.01 for group in _SYN]
+
+
+class _EmbedHandler(_Handler):
+    legacy = False  # True: /api/embed yok (eski Ollama), /api/embeddings var
+
+    def do_GET(self) -> None:
+        if self.path == "/api/tags":
+            self._send({"models": [{"name": "bge-m3:latest"}, {"name": "qwen2.5:7b"}]})
+        else:
+            self._send({"error": "yok"}, 404)
+
+    def do_POST(self) -> None:
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        _Handler.calls.append({"path": self.path, "payload": payload})
+        if self.path == "/api/embed" and not self.legacy:
+            self._send({"embeddings": [_fake_vec(x) for x in payload["input"]]})
+        elif self.path == "/api/embeddings":
+            self._send({"embedding": _fake_vec(payload["prompt"])})
+        elif self.path == "/api/chat":
+            self._send({"message": {"content": "yanıt"}})
+        else:
+            self._send({"error": "yok"}, 404)
+
+
+@pytest.fixture()
+def embed_server(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Iterator[str]:  # type: ignore[no-untyped-def]
+    import fla.llm.rag as rag
+
+    monkeypatch.setenv("FLA_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("FLA_RAG_EMBED_MODEL", raising=False)
+    rag._EMB_MEM.clear()
+    _EmbedHandler.legacy = False
+    srv = HTTPServer(("127.0.0.1", 0), _EmbedHandler)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+    rag._EMB_MEM.clear()
+
+
+def test_embedding_rag_finds_synonyms(embed_server: str, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    c = OllamaClient(base_url=embed_server)
+    assert c.embedding_model() == "bge-m3:latest"
+    assert c.model == "qwen2.5:7b"  # gömme modeli sohbet için seçilmez
+    q = "akü gerilimi çok çabuk düşüyor"
+    plain = search(q, k=2)
+    hybrid = search(q, k=2, client=c)
+    assert hybrid and "batarya" in hybrid[0].source
+    assert not plain or "batarya" not in plain[0].source  # TF-IDF eş anlamlıyı bulamaz
+    assert list((tmp_path / "cache" / "rag").glob("*.npy")), "parça vektörleri diske önbelleklenmeli"
+    n_calls = len(_Handler.calls)
+    search(q, k=2, client=c)  # ikinci arama: yalnızca sorgu gömülür
+    assert len(_Handler.calls) == n_calls + 1
+
+
+def test_embedding_legacy_endpoint_and_disable(embed_server: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    _EmbedHandler.legacy = True
+    c = OllamaClient(base_url=embed_server)
+    vecs = c.embed(["batarya", "gps"], "bge-m3:latest")
+    assert len(vecs) == 2 and vecs[0][0] > vecs[0][3]
+    assert _Handler.calls[-1]["path"] == "/api/embeddings"
+    monkeypatch.setenv("FLA_RAG_EMBED", "0")
+    before = len(_Handler.calls)
+    search("akü", client=c)
+    assert len(_Handler.calls) == before  # kapalıyken sunucuya gidilmez
+    monkeypatch.setenv("FLA_RAG_EMBED_MODEL", "")
+    assert c.embedding_model() is None
+
+
+def test_embedding_failure_falls_back_to_tfidf() -> None:
+    down = OllamaClient(base_url="http://127.0.0.1:9", timeout=1)
+    assert search("titreşim yüksek", k=1, client=down)  # sunucu yok: TF-IDF sonucu döner
+
+
+def test_only_embedding_model_installed(embed_server: str) -> None:
+    class _Only(_EmbedHandler):
+        def do_GET(self) -> None:
+            self._send({"models": [{"name": "nomic-embed-text:latest"}]})
+
+    srv = HTTPServer(("127.0.0.1", 0), _Only)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        c = OllamaClient(base_url=f"http://127.0.0.1:{srv.server_address[1]}")
+        with pytest.raises(LLMUnavailableError, match="sohbet modeli"):
+            _ = c.model
+        assert c.embedding_model() == "nomic-embed-text:latest"
+    finally:
+        srv.shutdown()
+
+
+def test_number_check_uses_notes_given_to_model(analyzed) -> None:  # type: ignore[no-untyped-def]
+    r = analyzed("high_vibration")
+    answer = "Notlara göre eşik 4242 değeridir."
+    assert "4242" in unsupported_numbers(answer, r)
+    assert "4242" not in unsupported_numbers(answer, r, notes="[not] eşik 4242")

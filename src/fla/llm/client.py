@@ -5,7 +5,8 @@ Desteklenen arka uçlar:
   - ``openai``: OpenAI uyumlu yerel sunucular (LM Studio, llama.cpp server, vLLM),
     ör. FLA_LLM_URL=http://localhost:1234/v1
 
-Ortam değişkenleri: FLA_LLM_BACKEND, FLA_LLM_URL, FLA_LLM_MODEL, FLA_LLM_TIMEOUT.
+Ortam değişkenleri: FLA_LLM_BACKEND, FLA_LLM_URL, FLA_LLM_MODEL, FLA_LLM_TIMEOUT,
+FLA_RAG_EMBED_MODEL (RAG için gömme modeli; varsayılan: sunucuda varsa bge-m3 / nomic-embed-text ...).
 Yalnızca standart kütüphane kullanılır; LLM yoksa araç şablon tabanlı özetle çalışır.
 """
 
@@ -18,6 +19,13 @@ import urllib.request
 from typing import Any
 
 DEFAULT_MODELS = ("qwen2.5:7b", "llama3.1:8b", "gemma2:9b", "mistral:7b")
+# Çok dilli (Türkçe destekli) gömme modelleri, tercih sırasıyla
+EMBED_MODELS = ("bge-m3", "nomic-embed-text", "mxbai-embed-large", "snowflake-arctic-embed", "all-minilm")
+
+
+def _is_embedding_model(name: str) -> bool:
+    n = name.lower()
+    return "embed" in n or n.startswith(("bge-", "bge:", "all-minilm", "e5-", "multilingual-e5"))
 
 
 class LLMUnavailableError(RuntimeError):
@@ -80,13 +88,54 @@ class OllamaClient:
         models = self.list_models()
         if not models:
             raise LLMUnavailableError("Sunucuda yüklü model yok. Örn.: ollama pull qwen2.5:7b")
+        chat_models = [m for m in models if not _is_embedding_model(m)]
+        if not chat_models:
+            raise LLMUnavailableError(
+                "Sunucuda sohbet modeli yok (yalnızca gömme modeli). Örn.: ollama pull qwen2.5:7b"
+            )
         for pref in DEFAULT_MODELS:
-            for m in models:
+            for m in chat_models:
                 if m == pref or m.startswith(pref.split(":")[0]):
                     self._model = m
                     return m
-        self._model = models[0]
+        self._model = chat_models[0]
         return self._model
+
+    def embedding_model(self) -> str | None:
+        """RAG için kullanılacak gömme modeli; sunucuda yoksa ``None`` (TF-IDF kullanılır)."""
+        env = os.environ.get("FLA_RAG_EMBED_MODEL")
+        if env is not None:
+            return env or None  # boş değer: gömmeyi kapat
+        try:
+            models = self.list_models()
+        except LLMUnavailableError:
+            return None
+        for pref in EMBED_MODELS:
+            for m in models:
+                if m == pref or m.split(":")[0] == pref:
+                    return m
+        return next((m for m in models if _is_embedding_model(m)), None)
+
+    def embed(self, texts: list[str], model: str) -> list[list[float]]:
+        """Metinlerin gömme vektörleri (Ollama /api/embed veya OpenAI uyumlu /embeddings)."""
+        if not texts:
+            return []
+        if self.backend == "ollama":
+            try:
+                data = self._request("/api/embed", {"model": model, "input": texts})
+                return [list(map(float, v)) for v in data["embeddings"]]
+            except LLMUnavailableError as exc:
+                if "(404)" not in str(exc):
+                    raise
+            # eski Ollama sürümleri: tek tek /api/embeddings
+            return [
+                list(map(float, self._request("/api/embeddings", {"model": model, "prompt": t})["embedding"]))
+                for t in texts
+            ]
+        data = self._request("/embeddings", {"model": model, "input": texts})
+        return [
+            list(map(float, d["embedding"])) for d in sorted(data["data"], key=lambda d: d.get("index", 0))
+        ]
 
     def chat(self, messages: list[dict[str, str]], max_tokens: int = 1200) -> str:
         if self.backend == "ollama":
