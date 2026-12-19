@@ -96,3 +96,31 @@ def test_map_escapes_log_text(analyzed) -> None:  # type: ignore[no-untyped-def]
     r.log.events = [*r.log.events, {"t": 30.0, "type": "failsafe", "text": "<img src=x onerror=alert(1)>"}]
     html = map_html(flight_map(r))
     assert "<img src=x onerror" not in html
+
+
+def test_package_data_not_gitignored() -> None:
+    """Paket veri dosyaları (.gitignore'daki *.html gibi kurallara takılıp) wheel dışında kalmamalı."""
+    import subprocess
+
+    import fla
+
+    root = Path(fla.__file__).parent
+    data = [
+        p
+        for p in root.rglob("*")
+        if p.is_file() and p.suffix not in {".py", ".pyc"} and "__pycache__" not in p.parts
+    ]
+    assert data, "paket veri dosyası bulunamadı"
+    try:
+        out = subprocess.run(
+            ["git", "check-ignore", *[str(p) for p in data]],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        pytest.skip("git yok")
+    if out.returncode == 128:
+        pytest.skip("git deposu değil")
+    assert out.stdout.strip() == "", f"Yok sayılan paket dosyaları: {out.stdout}"

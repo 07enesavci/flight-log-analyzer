@@ -47,7 +47,7 @@ dependencies = [
 [project.optional-dependencies]
 web = ["streamlit>=1.30"]
 api = ["fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9"]
-llm = ["httpx>=0.27"]
+llm = []                                  # yerel LLM sunucusu yeterli (Ollama / OpenAI uyumlu); ek paket gerekmez
 deep = ["torch>=2.1"]
 dev = [
     "pytest>=8",

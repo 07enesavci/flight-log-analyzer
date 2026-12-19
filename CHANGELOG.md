@@ -1,0 +1,21 @@
+# Değişiklik günlüğü
+
+Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [SemVer](https://semver.org/lang/tr/).
+
+## [0.4.0] - 2026-12-19
+
+İlk kapsamlı sürüm: plandaki Faz 0–4 ve Faz 5'in bir kısmı.
+
+### Eklendi
+- **Ayrıştırıcılar:** ArduPilot `.bin` (hızlı numpy okuyucu, bozuk/yarım dosyada yeniden senkron), metin `.log`, PX4 `.ulg`; `.tlog` için bilgilendirici hata; Parquet önbellek.
+- **Sağlık analizleri:** titreşim (+FFT ve notch önerisi), batarya, motorlar, GPS, pusula, tutum/PID, EKF, güç, olaylar.
+- **Güvenlik analizleri:** GPS aldatma belirtileri, komut denetimi, mod değişikliği analizi; ayrı risk seviyesi.
+- **ML:** pencere tabanlı öznitelikler; Isolation Forest, One-Class SVM, autoencoder (sklearn) ve isteğe bağlı LSTM autoencoder (PyTorch); kural/ML/hibrit değerlendirmesi (`fla ml evaluate`).
+- **LLM:** Ollama ve OpenAI uyumlu yerel sunucular, TF-IDF RAG, uydurma sayı kontrolü, `fla ask`.
+- **Sürü analizi:** GPS zamanıyla senkronizasyon, mesafe matrisi, ayrılma ihlali, formasyon hatası, filo raporu.
+- **Raporlar:** tek dosyalık çevrimdışı HTML (bulguya tıkla → grafik yakınlaştır), PDF, JSON, folium haritası.
+- **Arayüzler:** typer/rich CLI, Streamlit web arayüzü, FastAPI REST servisi, Docker.
+- **Öncesi/sonrası karşılaştırma** (`fla compare`).
+- **Uçuş simülatörü:** 20 etiketli arıza senaryosu, DataFlash ve ULog yazıcıları, `fla demo`, `fla dataset`.
+- Araç profilleri (`small`, `large`, `liion`), YAML eşik dosyası.
+- 140+ test, %88 kapsam, Windows + Linux CI.

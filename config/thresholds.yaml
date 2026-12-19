@@ -1,0 +1,137 @@
+# flight-log-analyzer — varsayılan eşik değerleri
+#
+# Bu değerler BAŞLANGIÇ ÖNERİSİDİR. ArduPilot/PX4 dokümanlarıyla doğrulayın ve
+# kendi aracınıza göre ayarlayın. Kendi dosyanızı `fla analyze log.bin --config benim.yaml`
+# ile verebilirsiniz; vermediğiniz anahtarlar bu dosyadan alınır (derin birleştirme).
+#
+# Profil seçimi: `fla analyze log.bin --profile large` → aşağıdaki `profiles.large`
+# bölümü bu değerlerin üzerine yazılır.
+
+score:
+  critical: 20       # her CRITICAL bulgu skordan düşülen puan
+  warning: 7         # her WARNING bulgu
+  info: 0
+
+flight:
+  airborne_alt_m: 1.0          # kalkışa göre bu irtifanın üstü "havada" sayılır
+  airborne_throttle: 0.2       # veya gaz bu değerin üstündeyse
+  min_flight_s: 5              # bundan kısa havada kalma uçuş sayılmaz
+
+vibration:
+  warn: 30.0                   # m/s² — ArduPilot "Measuring Vibration" genel aralığı
+  critical: 60.0
+  sustained_fraction: 0.05     # sürenin en az %5'i eşik üstündeyse bulgu üret
+  clip_increase_critical: 1    # uçuş boyunca clip sayacı artışı (adet)
+  clip_increase_warn: 1
+  z_dominance_ratio: 1.6       # Z ortalaması X/Y ortalamasının bu katından büyükse
+  z_dominance_min: 15.0        # ...ve Z ortalaması en az bu kadarsa
+  fft_min_peak_ratio: 6.0      # baskın tepe / medyan genlik oranı
+  fft_min_freq_hz: 20.0        # motor/pervane titreşimi bu frekansın üstünde aranır
+
+battery:
+  cell_warn_v: 3.5             # hücre başı minimum voltaj (yük altında, LiPo)
+  cell_critical_v: 3.3
+  cell_full_v: 4.2
+  cell_nominal_v: 3.7
+  sag_drop_v_per_cell: 0.25    # ani düşüş (hücre başı)
+  sag_window_s: 1.0
+  sag_min_current_rise_a: 5.0
+  current_zero_eps_a: 0.05     # akım bu değerin altında kalıyorsa sensör yok sayılır
+  temp_warn_c: 60.0
+  cells: null                  # hücre sayısını elle vermek için (ör. 4); null = otomatik
+  min_samples: 10
+  # LiIon için örnek: cell_warn_v: 3.2, cell_critical_v: 3.0, cell_full_v: 4.2
+
+motors:
+  hover_imbalance_warn: 0.10   # hover'da ortalamadan bağıl sapma (%10)
+  hover_imbalance_critical: 0.20
+  saturation_margin_pwm: 50    # MOT_PWM_MAX - 50 üstü "doyum"
+  saturation_fraction_warn: 0.02   # uçuşun %2'si doyumdaysa
+  hover_throttle_warn: 0.6     # hover gazı (0-1) bu değerin üstündeyse araç ağır
+  hover_max_climb_mps: 0.5     # hover tespiti: |dikey hız| < 0.5 m/s
+  hover_min_duration_s: 3.0
+  yaw_group_imbalance_warn: 0.06   # CW vs CCW grup farkı (bağıl)
+
+gps:
+  min_sats_warn: 6
+  hdop_warn: 2.0
+  hdop_good: 1.4
+  min_fix_type: 3              # 3 = 3D fix
+  max_speed_mps: 50.0          # ardışık noktalar arası fiziksel olarak imkânsız hız (multikopter)
+  min_bad_duration_s: 2.0      # bu süreden kısa kötüleşmeleri yok say
+
+compass:
+  field_change_warn: 0.25      # |B| uçuş içi bağıl değişim (max-min)/medyan
+  field_change_critical: 0.45
+  current_corr_warn: 0.5       # |B| ile akım korelasyonu (Pearson r)
+  current_corr_critical: 0.75
+  current_impact_warn: 0.03    # akım değişiminin |B| üzerindeki bağıl etkisi (%3)
+  multi_mag_diff_warn_deg: 15  # iki pusula arası yön farkı (derece)
+  heading_track_diff_warn_deg: 30
+  min_ground_speed_mps: 4.0    # heading/ground-track karşılaştırması için
+
+attitude:
+  rms_err_warn_deg: 3.0        # roll/pitch takip hatası RMS
+  rms_err_critical_deg: 6.0
+  max_err_warn_deg: 15.0
+  yaw_rms_err_warn_deg: 10.0
+  osc_min_hz: 2.0
+  osc_max_hz: 15.0
+  osc_peak_ratio: 8.0          # hata sinyali spektrumunda tepe / medyan
+  osc_min_amplitude_deg: 1.0
+  jump_deg_per_s: 400.0        # ani tutum sıçraması (crash adayı)
+
+ekf:
+  ratio_warn: 1.0              # innovation test oranı > 1 → ölçüm reddedildi
+  ratio_elevated: 0.5          # uzun süre > 0.5 → sensör sorunu eğilimi
+  elevated_fraction: 0.2       # sürenin %20'si
+  min_reject_duration_s: 0.5
+
+power:
+  vcc_min: 4.8
+  vcc_max: 5.3
+  vcc_std_warn: 0.08
+  brownout_vcc: 4.6            # log sonunda Vcc bu değere düştüyse
+  brownout_window_s: 3.0
+
+events:
+  pre_crash_window_s: 10.0
+  unexpected_end_alt_m: 3.0    # log biterken irtifa bu değerin üstündeyse
+  unexpected_end_throttle: 0.25
+
+security:
+  gps_imu_vel_diff_warn: 2.0   # m/s — 10 sn pencerede GPS hız değişimi ile tutumdan beklenen hız değişimi farkı
+  gps_imu_min_duration_s: 3.0
+  gps_baro_diff_warn_m: 15.0   # GPS–baro irtifa farkı (ofset düzeltilmiş)
+  gps_baro_drift_rate_mps: 0.5 # sistematik ayrışma hızı
+  sat_jump: 5                  # ani uydu sayısı artışı (1 saniyede)
+  max_accel_mps2: 30.0         # fiziksel olarak imkânsız yatay ivme
+  drift_min_duration_s: 10.0   # tek yönlü kayma için minimum süre
+  drift_min_m: 10.0
+  gps_time_jump_s: 1.0         # GPS zamanı ile sistem zamanı arasında sıçrama
+  rc_mode_change_tolerance_s: 1.0
+  param_change_whitelist: []   # uçuşta değişmesi normal kabul edilen parametreler
+
+swarm:
+  min_separation_m: 3.0
+  resample_hz: 10.0
+  formation_warn_m: 5.0
+
+ml:
+  model: iforest               # iforest | ocsvm | autoencoder
+  model_path: null             # kendi eğittiğiniz model (fla ml train); null = varsayılan
+  window_s: 2.0                # pencere uzunluğu (s)
+  step_s: 1.0                  # pencere kaydırma (s)
+  score_threshold: 0.6         # 0-1 anomali skoru eşiği (0.5 = normal uçuşların en uç %1'i)
+  warning_score: 0.9           # bu skorun üstü UYARI, altı BİLGİ
+  min_duration_s: 2.0          # daha kısa anomali bölgeleri raporlanmaz
+
+profiles:
+  small:                       # 250-450 mm yarış/eğitim kopterleri
+    vibration: {warn: 30.0, critical: 60.0}
+    motors: {hover_throttle_warn: 0.5}
+  large:                       # 650 mm+ ağır kopterler
+    motors: {hover_throttle_warn: 0.65, hover_imbalance_warn: 0.12}
+    attitude: {rms_err_warn_deg: 4.0, rms_err_critical_deg: 8.0}
+  liion:                       # Li-Ion batarya
+    battery: {cell_warn_v: 3.2, cell_critical_v: 3.0}

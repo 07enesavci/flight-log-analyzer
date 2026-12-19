@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Uçuş Analiz Raporu — {{ file_name }}</title>
 {{ plotly_js | safe }}
-{% include '_style.html' %}
+{% include '_style.html.j2' %}
 </head>
 <body>
 {% macro finding_card(f) %}

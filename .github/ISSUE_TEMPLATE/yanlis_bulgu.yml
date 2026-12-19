@@ -1,0 +1,22 @@
+name: Yanlış alarm / kaçırılan sorun
+description: Bir analiz modülü yanlış bulgu üretti veya gerçek bir sorunu kaçırdı
+labels: [analiz, eşik]
+body:
+  - type: input
+    id: kod
+    attributes:
+      label: Bulgu kodu (ör. VIB_HIGH_Z) veya "kaçırıldı"
+    validations:
+      required: true
+  - type: textarea
+    id: durum
+    attributes:
+      label: Uçuşta gerçekte ne oldu?
+      description: Araç tipi/boyutu, batarya, uçuş koşulları, gözlemleriniz
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log ve JSON çıktısı
+      description: Log bağlantısı veya `fla analyze log.bin --json` çıktısı

@@ -118,10 +118,13 @@ swarm:
   formation_warn_m: 5.0
 
 ml:
-  window_s: 2.0
-  step_s: 1.0
-  contamination: 0.05
-  score_threshold: 0.6         # 0-1 normalize anomali skoru
+  model: iforest               # iforest | ocsvm | autoencoder
+  model_path: null             # kendi eğittiğiniz model (fla ml train); null = varsayılan
+  window_s: 2.0                # pencere uzunluğu (s)
+  step_s: 1.0                  # pencere kaydırma (s)
+  score_threshold: 0.6         # 0-1 anomali skoru eşiği (0.5 = normal uçuşların en uç %1'i)
+  warning_score: 0.9           # bu skorun üstü UYARI, altı BİLGİ
+  min_duration_s: 2.0          # daha kısa anomali bölgeleri raporlanmaz
 
 profiles:
   small:                       # 250-450 mm yarış/eğitim kopterleri

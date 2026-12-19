@@ -16,7 +16,7 @@ from fla.models import Finding, FlightLog, Severity
 
 log = logging.getLogger(__name__)
 
-MODEL_TYPES = ("iforest", "ocsvm", "autoencoder")
+MODEL_TYPES = ("iforest", "ocsvm", "autoencoder", "lstm")
 _MODEL_CACHE: dict[str, AnomalyModel] = {}
 
 
@@ -33,6 +33,10 @@ def make_model(model_type: str = "iforest", **params: Any) -> AnomalyModel:
         from fla.ml.autoencoder import AutoencoderModel
 
         return AutoencoderModel(**params)
+    if model_type == "lstm":
+        from fla.ml.lstm import LSTMAutoencoderModel
+
+        return LSTMAutoencoderModel(**params)
     raise ValueError(f"Bilinmeyen model tipi: {model_type} (seçenekler: {', '.join(MODEL_TYPES)})")
 
 

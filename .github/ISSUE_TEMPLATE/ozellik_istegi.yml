@@ -1,0 +1,18 @@
+name: Özellik isteği
+description: Yeni analiz, format veya arayüz önerisi
+labels: [enhancement]
+body:
+  - type: textarea
+    id: ihtiyac
+    attributes:
+      label: Hangi sorunu çözmek istiyorsunuz?
+    validations:
+      required: true
+  - type: textarea
+    id: oneri
+    attributes:
+      label: Önerdiğiniz çözüm
+  - type: textarea
+    id: kaynak
+    attributes:
+      label: İlgili doküman / log mesajları (ArduPilot/PX4)

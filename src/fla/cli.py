@@ -427,6 +427,29 @@ def scenarios() -> None:
     console.print(t)
 
 
+@app.command()
+def dataset(
+    directory: Path = typer.Argument(..., help="Veri setinin yazılacağı klasör."),
+    seeds: int = typer.Option(3, "--seeds", "-n", min=1, help="Senaryo başına farklı tohum (log) sayısı."),
+    scenario: list[str] | None = typer.Option(None, "--scenario", "-s", help="Yalnızca bu senaryolar."),
+    px4: bool = typer.Option(False, "--px4", help="Her log için PX4 .ulg kopyası da üret."),
+) -> None:
+    """Etiketli arıza veri seti dışa aktarır: loglar + labels.json (arıza zaman aralıkları)."""
+    from fla.sim.dataset import export_dataset
+
+    try:
+        with console.status("Veri seti üretiliyor...") as st:
+            man = export_dataset(
+                directory, seeds=range(seeds), names=scenario or None, px4=px4,
+                progress=lambda m: st.update(f"Veri seti üretiliyor: {m}"),
+            )  # fmt: skip
+    except KeyError as e:
+        err.print(f"[red]Hata:[/] {escape(str(e.args[0]))}")
+        raise typer.Exit(1) from None
+    n_files = sum(len(e["files"]) for e in man["entries"])
+    console.print(f"[green]{n_files} log + labels.json yazıldı:[/] {Path(directory).resolve()}")
+
+
 @app.command("analyzers")
 def list_analyzers() -> None:
     """Kayıtlı analiz modüllerini listeler."""
@@ -560,7 +583,9 @@ def ml_train(
     out: Path | None = typer.Option(
         None, "--out", "-o", help="Model dosyası (varsayılan: kullanıcı veri klasörü)."
     ),
-    model_type: str = typer.Option("iforest", "--model", help="iforest | ocsvm | autoencoder"),
+    model_type: str = typer.Option(
+        "iforest", "--model", help="iforest | ocsvm | autoencoder | lstm (PyTorch)"
+    ),
 ) -> None:
     """Normal uçuşlardan anomali modeli eğitir."""
     from fla.ml.detect import default_model_path, train_from_logs
@@ -582,19 +607,32 @@ def ml_train(
 def ml_evaluate(
     seeds: int = typer.Option(3, help="Her senaryo için tohum sayısı."),
     out: Path | None = typer.Option(None, "--out", "-o", help="Sonuçları JSON olarak kaydet."),
+    models: str = typer.Option(
+        "iforest,autoencoder", "--models", help="Virgülle ayrılmış ML modelleri (ilki hibritte kullanılır)."
+    ),
 ) -> None:
     """Sentetik etiketli senaryolarda kural / ML / hibrit karşılaştırması (precision, recall, F1, gecikme)."""
+    from fla.ml.detect import MODEL_TYPES
     from fla.ml.evaluate import evaluate
 
-    with console.status("Senaryolar üretiliyor ve değerlendiriliyor (birkaç dakika sürebilir)..."):
-        res = evaluate(n_seeds=seeds)
+    mts = tuple(m.strip() for m in models.split(",") if m.strip())
+    bad = [m for m in mts if m not in MODEL_TYPES]
+    if not mts or bad:
+        err.print(f"[red]Bilinmeyen model:[/] {', '.join(bad) or '-'} (seçenekler: {', '.join(MODEL_TYPES)})")
+        raise typer.Exit(1)
+    try:
+        with console.status("Senaryolar üretiliyor ve değerlendiriliyor (birkaç dakika sürebilir)..."):
+            res = evaluate(n_seeds=seeds, model_types=mts)
+    except ImportError as exc:
+        err.print(f"[red]{escape(str(exc))}[/]")
+        raise typer.Exit(1) from exc
     t = Table(title="Arıza tespiti karşılaştırması", header_style="bold")
-    for c in ("Yöntem", "Precision", "Recall", "F1", "Ort. gecikme (s)"):
+    for c in ("Yöntem", "Precision", "Recall", "F1", "Ort. gecikme (s)", "Normal uçuşta yanlış alarm"):
         t.add_column(c)
     for name, m in res["methods"].items():
         lat = m.get("mean_latency_s")
         t.add_row(name, f"{m['precision']:.2f}", f"{m['recall']:.2f}", f"{m['f1']:.2f}",
-                  f"{lat:.1f}" if lat is not None else "-")  # fmt: skip
+                  f"{lat:.1f}" if lat is not None else "-", f"%{100 * m['false_alarm_rate']:.1f}")  # fmt: skip
     console.print(t)
     if out:
         out.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -604,7 +642,9 @@ def ml_evaluate(
 # ---------------------------------------------------------------------- web / api
 @app.command()
 def web(
-    port: int = typer.Option(8501, help="Port."), host: str = typer.Option("localhost", help="Adres.")
+    port: int = typer.Option(8501, help="Port."),
+    host: str = typer.Option("localhost", help="Adres (ağdan erişim için 0.0.0.0)."),
+    headless: bool = typer.Option(False, "--headless", help="Tarayıcıyı otomatik açma (sunucu/Docker)."),
 ) -> None:
     """Web arayüzünü (Streamlit) başlatır."""
     import subprocess
@@ -619,7 +659,7 @@ def web(
     subprocess.run(
         [sys.executable, "-m", "streamlit", "run", str(app_path), "--server.port", str(port),
          "--server.address", host, "--browser.gatherUsageStats", "false", "--client.toolbarMode", "minimal",
-         "--server.maxUploadSize", "1024"],
+         "--server.maxUploadSize", "1024", "--server.headless", str(headless).lower()],
         check=False,
     )  # fmt: skip
 

@@ -1,0 +1,41 @@
+name: Hata bildirimi
+description: Yanlış bulgu, çökme veya beklenmeyen davranış bildirin
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Teşekkürler! Mümkünse sorunu gösteren logu (konum bilgisine dikkat ederek) veya `fla analyze log.bin --json` çıktısını ekleyin.
+  - type: textarea
+    id: ne
+    attributes:
+      label: Ne oldu?
+      description: Gözlenen davranış, hata mesajı (tam metin)
+    validations:
+      required: true
+  - type: textarea
+    id: beklenen
+    attributes:
+      label: Ne bekliyordunuz?
+    validations:
+      required: true
+  - type: textarea
+    id: adimlar
+    attributes:
+      label: Tekrarlama adımları
+      placeholder: "fla analyze ucus.bin --ml"
+  - type: input
+    id: surum
+    attributes:
+      label: fla sürümü (`fla --version`)
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: İşletim sistemi
+      options: [Windows, Linux, macOS, Docker]
+  - type: input
+    id: firmware
+    attributes:
+      label: Otopilot ve firmware (ör. ArduCopter 4.5.7, PX4 1.15)

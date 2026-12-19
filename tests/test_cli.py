@@ -88,6 +88,35 @@ def test_demo(tmp_path: Path) -> None:
     assert "VIB_HIGH_Z" in r.output
 
 
+def test_dataset(tmp_path: Path) -> None:
+    import json
+
+    d = tmp_path / "ds"
+    r = run("dataset", str(d), "-n", "2", "-s", "gps_loss", "-s", "normal_hover", "--px4")
+    assert r.exit_code == 0, r.output
+    man = json.loads((d / "labels.json").read_text(encoding="utf-8"))
+    assert man["n_logs"] == 4 and man["format"] == 1
+    by = {(e["scenario"], e["seed"]): e for e in man["entries"]}
+    loss = by[("gps_loss", 1)]
+    assert loss["normal"] is False and "GPS_FIX_LOST" in loss["expected_codes"]
+    assert loss["faults"] and loss["faults"][0]["kind"] == "gps_loss"
+    assert loss["faults"][0]["t_start"] < loss["faults"][0]["t_end"] <= loss["duration_s"]
+    assert by[("normal_hover", 0)]["normal"] is True and by[("normal_hover", 0)]["faults"] == []
+    for e in man["entries"]:
+        assert len(e["files"]) == 2 and all((d / f).is_file() for f in e["files"])
+    # etiketli dosya gerçekten beklenen bulguyu üretir
+    from fla import analyze_file
+
+    codes = {f.code for f in analyze_file(str(d / loss["files"][0]), use_cache=False).findings}
+    assert "GPS_FIX_LOST" in codes
+    assert run("dataset", str(d), "-s", "yok").exit_code == 1
+
+
+def test_ml_evaluate_bad_model() -> None:
+    r = run("ml", "evaluate", "--models", "xgb")
+    assert r.exit_code == 1 and "Bilinmeyen model" in r.output
+
+
 def test_config_commands(tmp_path: Path) -> None:
     p = tmp_path / "t.yaml"
     assert run("config", "init", str(p)).exit_code == 0 and p.exists()

@@ -40,13 +40,17 @@ def test_features_missing_tables() -> None:
 
 @pytest.mark.parametrize("mt", MODEL_TYPES)
 def test_models_detect_vibration(mt: str, normal_flights, bin_logs: dict[str, Path], tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    if mt == "lstm":
+        pytest.importorskip("torch")
     model = train(normal_flights, mt)
     assert model.kind == mt and model.n_train_ > 100
     vib = load_log(bin_logs["high_vibration"], use_cache=False)
     out = detect_anomalies(vib, model=model)
     assert out["findings"], f"{mt} titreşim anomalisini bulmalı"
     assert all(f.code == "ML_ANOMALY" and f.category == "anomaly" for f in out["findings"])
-    assert any("titreşim" in f.description.lower() for f in out["findings"]), [f.description for f in out["findings"]]
+    assert any("titreşim" in f.description.lower() for f in out["findings"]), [
+        f.description for f in out["findings"]
+    ]
     assert len(out["series"]["t"]) == out["n_windows"] == len(out["series"]["score"])
     assert min(out["series"]["score"]) >= 0.0 and max(out["series"]["score"]) <= 1.0
     normal = load_log(bin_logs["normal_hover"], use_cache=False)
@@ -139,3 +143,28 @@ def test_evaluate_rule_ml_hybrid() -> None:
     assert m["ML (iforest)"]["f1"] > 0.6 and m["Kural"]["f1"] > 0.5
     assert m["Hibrit (kural+iforest)"]["recall"] >= m["Kural"]["recall"]
     assert m["ML (iforest)"]["false_alarm_rate"] < 0.05
+
+
+def test_lstm_sequences_and_missing_torch(monkeypatch: pytest.MonkeyPatch) -> None:
+    import builtins
+
+    from fla.ml.lstm import LSTMAutoencoderModel, _sequences
+
+    Z = np.arange(12, dtype=float).reshape(4, 3)
+    S = _sequences(Z, 3)
+    assert S.shape == (4, 3, 3)
+    np.testing.assert_array_equal(S[0], [Z[0], Z[0], Z[0]])  # başta ilk satırla dolgu
+    np.testing.assert_array_equal(S[3], Z[1:4])  # pencere kendisiyle biter
+
+    real_import = builtins.__import__
+
+    def fake_import(name: str, *a: object, **k: object) -> object:
+        if name == "torch":
+            raise ImportError("no torch")
+        return real_import(name, *a, **k)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    with pytest.raises(ImportError, match="deep"):
+        LSTMAutoencoderModel().fit(
+            np.random.default_rng(0).normal(size=(50, 3)), ["a__mean", "b__mean", "c__mean"]
+        )
