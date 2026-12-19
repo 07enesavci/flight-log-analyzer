@@ -1,0 +1,365 @@
+"""Plotly grafikleri. Her fonksiyon bir ``go.Figure`` (veya veri yoksa ``None``) döndürür.
+
+Bulguların zaman aralıkları grafiklerde önem seviyesine göre renkli bantlarla
+gösterilir; crash varsa öncesindeki 10 saniye vurgulanır.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+
+from fla.analyzers.util import altitude_series, dominant_peak, sample_rate
+from fla.models import AnalysisResult, Finding, FlightLog, Severity
+
+MAX_POINTS = 4000
+PALETTE = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f",
+           "#bcbd22", "#17becf", "#393b79", "#637939"]  # fmt: skip
+LAYOUT = {
+    "template": "plotly_white",
+    "height": 340,
+    "margin": {"l": 55, "r": 20, "t": 45, "b": 40},
+    "legend": {"orientation": "h", "y": -0.18},
+    "hovermode": "x unified",
+    "font": {"family": "Segoe UI, Roboto, Helvetica, Arial, sans-serif", "size": 12},
+}
+
+
+def decimate(s: pd.Series | pd.DataFrame, max_points: int = MAX_POINTS) -> Any:
+    """Büyük serileri min/maks koruyarak seyreltir (tepe değerler kaybolmaz)."""
+    n = len(s)
+    if n <= max_points:
+        return s
+    step = int(np.ceil(n / (max_points / 2)))
+    if isinstance(s, pd.Series):
+        v = s.to_numpy(dtype=float)
+        k = n // step
+        blocks = v[: k * step].reshape(k, step)
+        filled_lo = np.where(np.isfinite(blocks), blocks, np.inf)
+        filled_hi = np.where(np.isfinite(blocks), blocks, -np.inf)
+        base = np.arange(k) * step
+        idx = np.concatenate([base + filled_lo.argmin(axis=1), base + filled_hi.argmax(axis=1),
+                              np.arange(k * step, n)])  # fmt: skip
+        return s.iloc[np.unique(idx)]
+    return s.iloc[::max(1, n // max_points)]
+
+
+def _line(fig: go.Figure, s: pd.Series, name: str, color: str | None = None, row: int | None = None,
+          dash: str | None = None, width: float = 1.4, secondary_y: bool | None = None) -> None:  # fmt: skip
+    s = decimate(s.dropna())
+    trace = go.Scattergl(
+        x=s.index.to_numpy(), y=s.to_numpy(), name=name, mode="lines",
+        line={"color": color, "width": width, "dash": dash},
+    )  # fmt: skip
+    kw: dict[str, Any] = {}
+    if row is not None:
+        kw.update(row=row, col=1)
+    if secondary_y is not None:
+        kw["secondary_y"] = secondary_y
+    fig.add_trace(trace, **kw)
+
+
+def _shade(fig: go.Figure, findings: list[Finding], codes_prefix: tuple[str, ...] | None = None,
+           hint: str | None = None) -> None:  # fmt: skip
+    for f in findings:
+        if f.t_start is None:
+            continue
+        if hint and hint not in f.plot_hint and not (codes_prefix and f.code.startswith(codes_prefix)):
+            continue
+        t1 = f.t_end if f.t_end is not None else f.t_start + 1.0
+        fig.add_vrect(
+            x0=f.t_start, x1=max(t1, f.t_start + 0.5), fillcolor=f.severity.color,
+            opacity=0.10 if f.severity is not Severity.CRITICAL else 0.16, line_width=0,
+            annotation_text=f.code, annotation_position="top left", annotation_font_size=9,
+        )  # fmt: skip
+
+
+def _hline(fig: go.Figure, y: float, text: str, color: str, row: int | None = None) -> None:
+    kw: dict[str, Any] = {"row": row, "col": 1} if row else {}
+    fig.add_hline(y=y, line_dash="dot", line_color=color, line_width=1, annotation_text=text,
+                  annotation_font_size=9, annotation_position="top right", **kw)  # fmt: skip
+
+
+def _finish(fig: go.Figure, title: str, ytitle: str = "", height: int | None = None) -> go.Figure:
+    fig.update_layout(title={"text": title, "x": 0.01, "font": {"size": 14}}, **LAYOUT)
+    if height:
+        fig.update_layout(height=height)
+    fig.update_xaxes(title_text="Zaman (s)", showgrid=True, gridcolor="#eee")
+    if ytitle:
+        fig.update_yaxes(title_text=ytitle)
+    return fig
+
+
+# ---------------------------------------------------------------------- grafikler
+def plot_overview(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    alt = altitude_series(log)
+    if alt is None:
+        return None
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    _line(fig, alt, "İrtifa (m)", PALETTE[0], width=2, secondary_y=False)
+    if log.gps is not None and "speed" in log.gps:
+        _line(fig, log.gps["speed"], "Yer hızı (m/s)", PALETTE[1], secondary_y=True)
+    ymax = float(np.nanmax(alt)) if len(alt) else 1.0
+    for e in log.events:
+        typ = e.get("type")
+        if typ not in ("mode", "failsafe", "crash", "arm", "disarm"):
+            continue
+        color = {"mode": "#555", "failsafe": "#d62728", "crash": "#d62728", "arm": "#2ca02c", "disarm": "#2ca02c"}[typ]
+        label = e.get("mode") if typ == "mode" else {"failsafe": "FAILSAFE", "crash": "CRASH", "arm": "ARM",
+                                                       "disarm": "DISARM"}[typ]  # fmt: skip
+        fig.add_vline(x=e["t"], line_width=1, line_dash="dash" if typ == "mode" else "solid", line_color=color)
+        fig.add_annotation(x=e["t"], y=ymax, text=str(label), showarrow=False, yshift=10, textangle=-30,
+                           font={"size": 9, "color": color})  # fmt: skip
+    for f in findings:
+        if f.code == "EVT_CRASH" and f.t_start is not None:
+            fig.add_vrect(x0=f.t_start, x1=f.t_end, fillcolor="#d62728", opacity=0.12, line_width=0,
+                          annotation_text="crash öncesi 10 sn", annotation_font_size=9)  # fmt: skip
+    fig.update_yaxes(title_text="İrtifa (m)", secondary_y=False)
+    fig.update_yaxes(title_text="Hız (m/s)", secondary_y=True, showgrid=False)
+    return _finish(fig, "Uçuş profili ve olaylar", height=380)
+
+
+def plot_vibration(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    v = log.vibration
+    if v is None:
+        return None
+    clip_cols = [c for c in v.columns if c.startswith("clip_")]
+    fig = make_subplots(rows=2 if clip_cols else 1, cols=1, shared_xaxes=True, row_heights=[0.72, 0.28]
+                        if clip_cols else None, vertical_spacing=0.06)  # fmt: skip
+    for i, ax in enumerate("xyz"):
+        if f"vibe_{ax}" in v:
+            _line(fig, v[f"vibe_{ax}"], f"Titreşim {ax.upper()}", PALETTE[i], row=1)
+    c = cfg.get("vibration", {})
+    _hline(fig, float(c.get("warn", 30)), "uyarı", Severity.WARNING.color, row=1)
+    _hline(fig, float(c.get("critical", 60)), "kritik", Severity.CRITICAL.color, row=1)
+    for i, col in enumerate(clip_cols):
+        _line(fig, v[col], f"Clip {col[-1]}", PALETTE[4 + i], row=2)
+    _shade(fig, findings, ("VIB_",), "vibration")
+    fig.update_yaxes(title_text="m/s²", row=1, col=1)
+    if clip_cols:
+        fig.update_yaxes(title_text="clip", row=2, col=1)
+    return _finish(fig, "Titreşim (VIBE)", height=420)
+
+
+def plot_imu_fft(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    from scipy import signal
+
+    imu = log.imu
+    if imu is None or len(imu) < 256:
+        return None
+    fs = sample_rate(imu.index)
+    if fs < 40:
+        return None
+    fig = go.Figure()
+    for i, col in enumerate(("acc_x", "acc_y", "acc_z")):
+        if col not in imu:
+            continue
+        x = imu[col].to_numpy(dtype=float)
+        x = x[np.isfinite(x)]
+        f, p = signal.welch(signal.detrend(x), fs=fs, nperseg=min(len(x), 1024))
+        fig.add_trace(go.Scatter(x=f, y=p, name=col.replace("acc_", "İvme "), line={"color": PALETTE[i]}))
+    pk = dominant_peak(imu["acc_z"].to_numpy(dtype=float), fs, float(cfg.get("vibration", {}).get(
+        "fft_min_freq_hz", 20)), fs / 2) if "acc_z" in imu else None  # fmt: skip
+    if pk:
+        fig.add_vline(x=pk["freq"], line_dash="dot", line_color="#d62728",
+                      annotation_text=f"{pk['freq']:.0f} Hz", annotation_font_size=10)  # fmt: skip
+    fig.update_yaxes(type="log", title_text="Güç yoğunluğu")
+    _finish(fig, f"IMU ivme spektrumu (FFT, {fs:.0f} Hz örnekleme)")
+    fig.update_xaxes(title_text="Frekans (Hz)")
+    fig.update_layout(hovermode="closest")
+    return fig
+
+
+def plot_battery(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    b = log.battery
+    if b is None or "voltage" not in b:
+        return None
+    from fla.analyzers.battery import estimate_cells
+
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    _line(fig, b["voltage"], "Voltaj (V)", PALETTE[0], width=1.8, secondary_y=False)
+    if "current" in b and b["current"].abs().max() > 0.05:
+        _line(fig, b["current"], "Akım (A)", PALETTE[1], secondary_y=True)
+    cells = estimate_cells(log, cfg)
+    if cells:
+        c = cfg.get("battery", {})
+        _hline(fig, float(c.get("cell_warn_v", 3.5)) * cells, f"{cells}S uyarı", Severity.WARNING.color)
+        _hline(fig, float(c.get("cell_critical_v", 3.3)) * cells, f"{cells}S kritik", Severity.CRITICAL.color)
+    _shade(fig, findings, ("BAT_",), "battery")
+    fig.update_yaxes(title_text="Voltaj (V)", secondary_y=False)
+    fig.update_yaxes(title_text="Akım (A)", secondary_y=True, showgrid=False)
+    return _finish(fig, "Batarya")
+
+
+def plot_motors(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    m = log.motors
+    if m is None:
+        return None
+    fig = go.Figure()
+    for i, col in enumerate(m.columns):
+        _line(fig, m[col], col.upper(), PALETTE[i % len(PALETTE)])
+    pmin, pmax = log.motor_pwm_range
+    _hline(fig, pmax, "PWM maks", Severity.CRITICAL.color)
+    _shade(fig, findings, ("MOT_",), "motors")
+    return _finish(fig, "Motor çıkışları (PWM)", "PWM (µs)")
+
+
+def plot_attitude(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    a = log.attitude
+    if a is None:
+        return None
+    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.05)
+    for row, ax, tr in ((1, "roll", "Roll"), (2, "pitch", "Pitch"), (3, "yaw", "Yaw")):
+        if f"des_{ax}" in a:
+            _line(fig, a[f"des_{ax}"], f"İstenen {tr}", "#999", row=row, dash="dot")
+        if ax in a:
+            _line(fig, a[ax], tr, PALETTE[row - 1], row=row)
+        fig.update_yaxes(title_text=f"{tr} (°)", row=row, col=1)
+    _shade(fig, findings, ("ATT_",), "attitude")
+    return _finish(fig, "Tutum: istenen vs gerçekleşen", height=560)
+
+
+def plot_gps(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    g = log.gps
+    if g is None:
+        return None
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    if "nsats" in g:
+        _line(fig, g["nsats"], "Uydu sayısı", PALETTE[0], secondary_y=False)
+    if "fix_type" in g:
+        _line(fig, g["fix_type"], "Fix tipi", PALETTE[2], secondary_y=False, dash="dot")
+    if "hdop" in g:
+        _line(fig, g["hdop"].clip(upper=10), "HDOP", PALETTE[3], secondary_y=True)
+    c = cfg.get("gps", {})
+    _hline(fig, float(c.get("min_sats_warn", 6)), "min uydu", Severity.WARNING.color)
+    _shade(fig, findings, ("GPS_", "SEC_GPS", "SEC_SAT"), "gps_quality")
+    fig.update_yaxes(title_text="Uydu / fix", secondary_y=False)
+    fig.update_yaxes(title_text="HDOP", secondary_y=True, showgrid=False)
+    return _finish(fig, "GPS kalitesi")
+
+
+def plot_compass(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    from fla.analyzers.compass import field_strength
+
+    m = log.mag
+    if m is None:
+        return None
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    _line(fig, field_strength(m), "|B| pusula 1", PALETTE[0], secondary_y=False)
+    for i, ex in enumerate(log.extra_mags, start=2):
+        if {"mag_x", "mag_y", "mag_z"} <= set(ex.columns):
+            _line(fig, field_strength(ex), f"|B| pusula {i}", PALETTE[i], secondary_y=False)
+    if log.battery is not None and "current" in log.battery and log.battery["current"].abs().max() > 0.5:
+        _line(fig, log.battery["current"], "Akım (A)", PALETTE[1], secondary_y=True, dash="dot")
+    _shade(fig, findings, ("MAG_",), "compass")
+    fig.update_yaxes(title_text="mGauss", secondary_y=False)
+    fig.update_yaxes(title_text="Akım (A)", secondary_y=True, showgrid=False)
+    return _finish(fig, "Pusula: manyetik alan büyüklüğü ve akım")
+
+
+def plot_ekf(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    e = log.ekf
+    if e is None:
+        return None
+    names = {"vel_ratio": "Hız", "pos_ratio": "Konum", "hgt_ratio": "İrtifa", "mag_ratio": "Pusula"}
+    fig = go.Figure()
+    for i, (col, tr) in enumerate(names.items()):
+        if col in e:
+            _line(fig, e[col], tr, PALETTE[i])
+    _hline(fig, 1.0, "red sınırı", Severity.CRITICAL.color)
+    _hline(fig, 0.5, "dikkat", Severity.WARNING.color)
+    _shade(fig, findings, ("EKF_",), "ekf")
+    return _finish(fig, "EKF innovation test oranları", "oran")
+
+
+def plot_power(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    p = log.power
+    if p is None or "vcc" not in p:
+        return None
+    fig = go.Figure()
+    _line(fig, p["vcc"], "Vcc (V)", PALETTE[0])
+    if "vservo" in p and p["vservo"].abs().max() > 0.5:
+        _line(fig, p["vservo"], "VServo (V)", PALETTE[1])
+    c = cfg.get("power", {})
+    _hline(fig, float(c.get("vcc_min", 4.8)), "min", Severity.WARNING.color)
+    _hline(fig, float(c.get("vcc_max", 5.3)), "maks", Severity.WARNING.color)
+    _shade(fig, findings, ("PWR_",), "power")
+    return _finish(fig, "Kart besleme voltajı", "V")
+
+
+def plot_anomaly(result: AnalysisResult) -> go.Figure | None:
+    a = result.anomaly
+    if not a or "series" not in a:
+        return None
+    s = a["series"]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=s["t"], y=s["score"], name="Anomali skoru", fill="tozeroy",
+                             line={"color": "#9467bd"}))  # fmt: skip
+    if "threshold" in a:
+        _hline(fig, a["threshold"], "eşik", Severity.CRITICAL.color)
+    _shade(fig, [f for f in result.findings if f.category == "anomaly"])
+    return _finish(fig, f"ML anomali skoru ({a.get('model', '')})", "skor (0-1)")
+
+
+PLOTS: dict[str, Callable[[FlightLog, list[Finding], dict[str, Any]], go.Figure | None]] = {
+    "overview": plot_overview,
+    "vibration": plot_vibration,
+    "imu_fft": plot_imu_fft,
+    "battery": plot_battery,
+    "motors": plot_motors,
+    "attitude": plot_attitude,
+    "gps_quality": plot_gps,
+    "compass": plot_compass,
+    "ekf": plot_ekf,
+    "power": plot_power,
+}
+
+PLOT_TITLES = {
+    "overview": "Genel bakış",
+    "vibration": "Titreşim",
+    "imu_fft": "Titreşim spektrumu",
+    "battery": "Batarya",
+    "motors": "Motorlar",
+    "attitude": "Tutum",
+    "gps_quality": "GPS",
+    "compass": "Pusula",
+    "ekf": "EKF",
+    "power": "Güç",
+    "anomaly": "Anomali",
+}
+
+
+def all_figures(result: AnalysisResult, cfg: dict[str, Any]) -> dict[str, go.Figure]:
+    out: dict[str, go.Figure] = {}
+    for key, fn in PLOTS.items():
+        try:
+            fig = fn(result.log, result.findings, cfg)
+        except Exception:  # pragma: no cover - grafik hatası raporu bozmasın
+            fig = None
+        if fig is not None:
+            out[key] = fig
+    an = plot_anomaly(result)
+    if an is not None:
+        out["anomaly"] = an
+    return out
+
+
+def raw_plot(log: FlightLog, table: str, columns: list[str]) -> go.Figure | None:
+    """Ham veri gezgini: herhangi bir tablodan seçili sütunlar."""
+    df = log.table(table)
+    if df is None and table in log.raw:
+        df = log.raw[table]
+        if "TimeUS" in df:
+            df = df.set_index(df["TimeUS"] / 1e6)
+    if df is None:
+        return None
+    fig = go.Figure()
+    for i, col in enumerate(columns):
+        if col in df:
+            _line(fig, pd.to_numeric(df[col], errors="coerce"), col, PALETTE[i % len(PALETTE)])
+    return _finish(fig, f"{table}: {', '.join(columns)}")

@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Uçuş Analiz Raporu — {{ file_name }}</title>
+{{ plotly_js | safe }}
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#667085; --border:#e4e7ec;
+          --info:#2f7ed8; --warning:#e6a700; --critical:#d62728; --ok:#2ca02c; --accent:#1f4e8c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
+  header { background: linear-gradient(120deg,#16325c,#1f4e8c); color:#fff; padding:24px 32px; }
+  header h1 { margin:0 0 4px; font-size:22px; font-weight:600; }
+  header .sub { opacity:.85; font-size:13px; }
+  main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 60px; }
+  nav.toc { position: sticky; top:0; z-index:10; background:rgba(246,247,249,.95); backdrop-filter: blur(4px); padding:8px 0; margin-bottom:10px; border-bottom:1px solid var(--border); }
+  nav.toc a { margin-right:14px; color:var(--accent); text-decoration:none; font-size:13px; font-weight:500; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:12px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px 18px; }
+  .card h2 { margin:0 0 12px; font-size:17px; }
+  .stat .v { font-size:20px; font-weight:600; } .stat .k { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
+  .hero { display:grid; grid-template-columns: 220px 1fr; gap:16px; margin-bottom:16px; }
+  @media (max-width: 760px) { .hero { grid-template-columns: 1fr; } }
+  .score { text-align:center; }
+  .score svg { width:160px; height:160px; }
+  .score .label { font-size:15px; font-weight:600; margin-top:4px; }
+  .badge { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:600; color:#fff; }
+  .b-info { background:var(--info); } .b-warning { background:var(--warning); } .b-critical { background:var(--critical); }
+  .counts span { margin-right:10px; font-size:14px; }
+  section { margin-top:18px; }
+  .narrative p { margin:6px 0; } .narrative ol { margin:6px 0 6px 20px; padding:0; }
+  .filters button { border:1px solid var(--border); background:#fff; border-radius:6px; padding:4px 10px; margin-right:6px; cursor:pointer; font-size:13px; }
+  .filters button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .finding { border-left:5px solid var(--info); background:#fff; border-radius:8px; border-top:1px solid var(--border); border-right:1px solid var(--border); border-bottom:1px solid var(--border); padding:12px 16px; margin:10px 0; cursor:pointer; transition: box-shadow .15s; }
+  .finding:hover { box-shadow: 0 2px 10px rgba(16,24,40,.08); }
+  .finding.sev-warning { border-left-color:var(--warning); } .finding.sev-critical { border-left-color:var(--critical); }
+  .finding .head { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .finding .title { font-weight:600; font-size:15px; }
+  .finding .code { font-family: Consolas, monospace; font-size:12px; color:var(--muted); }
+  .finding .time { font-size:12px; color:var(--muted); margin-left:auto; }
+  .finding .desc { margin:6px 0; font-size:14px; }
+  .finding .rec { background:#f2f6fc; border-radius:6px; padding:8px 10px; font-size:13.5px; }
+  .finding .rec b { color:var(--accent); }
+  details { margin-top:6px; font-size:13px; } summary { cursor:pointer; color:var(--muted); }
+  table { border-collapse: collapse; width:100%; font-size:13px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); }
+  th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; }
+  .plot { background:#fff; border:1px solid var(--border); border-radius:10px; padding:6px; margin:12px 0; }
+  .map { height: 520px; border-radius:10px; overflow:hidden; border:1px solid var(--border); }
+  .map iframe { width:100%; height:520px; border:0; }
+  .security { border-left:5px solid var(--ok); }
+  .note { color:var(--muted); font-size:12.5px; font-style: italic; }
+  .two { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+  @media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
+  footer { text-align:center; color:var(--muted); font-size:12px; margin-top:40px; }
+  .muted { color: var(--muted); }
+  .flash { animation: flash 1.2s ease-out; } @keyframes flash { 0% { box-shadow: 0 0 0 4px #ffd54f; } 100% { box-shadow:none; } }
+  @media print { nav.toc, .filters { display:none; } .finding { break-inside: avoid; } }
+</style>
+</head>
+<body>
+{% macro finding_card(f) %}
+  <div class="finding sev-{{ f.severity }}" data-sev="{{ f.severity }}" data-t0="{{ f.t_start if f.t_start is not none else '' }}"
+       data-t1="{{ f.t_end if f.t_end is not none else '' }}" data-plots="{{ f.plot_hint | join(',') }}">
+    <div class="head">
+      <span class="badge b-{{ f.severity }}">{{ sev_tr[f.severity] }}</span>
+      <span class="title">{{ f.title }}</span><span class="code">{{ f.code }}</span>
+      {% if f.t_start is not none %}<span class="time">{{ fmt_time(f.t_start) }}{% if f.t_end is not none %} – {{ fmt_time(f.t_end) }}{% endif %} · grafikte göster</span>{% endif %}
+    </div>
+    <div class="desc">{{ f.description }}</div>
+    {% if f.recommendation %}<div class="rec"><b>Ne yapmalı:</b> {{ f.recommendation }}</div>{% endif %}
+    {% if f.metrics %}<details><summary>Ölçümler</summary><table>
+      {% for k, v in f.metrics.items() %}<tr><td>{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}
+    </table></details>{% endif %}
+  </div>
+{% endmacro %}
+<header>
+  <h1>Uçuş Analiz Raporu</h1>
+  <div class="sub">{{ file_name }} · {{ autopilot }} {{ vehicle }} · {{ firmware or "sürüm bilinmiyor" }}{% if board %} · {{ board }}{% endif %}{% if start_time %} · {{ start_time }}{% endif %}</div>
+</header>
+<main>
+<nav class="toc">
+  <a href="#ozet">Özet</a><a href="#bulgular">Bulgular</a>{% if security_findings %}<a href="#guvenlik">Güvenlik</a>{% endif %}
+  {% if map_html %}<a href="#harita">Harita</a>{% endif %}<a href="#grafikler">Grafikler</a><a href="#zaman">Zaman çizelgesi</a><a href="#detay">Ayrıntılar</a>
+</nav>
+
+<section id="ozet" class="hero">
+  <div class="card score">
+    <svg viewBox="0 0 120 120">
+      <circle cx="60" cy="60" r="50" fill="none" stroke="#eef0f3" stroke-width="12"/>
+      <circle cx="60" cy="60" r="50" fill="none" stroke="{{ score_color }}" stroke-width="12" stroke-linecap="round"
+              stroke-dasharray="{{ (score / 100 * 314.16) | round(1) }} 314.16" transform="rotate(-90 60 60)"/>
+      <text x="60" y="66" text-anchor="middle" font-size="30" font-weight="700" fill="{{ score_color }}">{{ score }}</text>
+      <text x="60" y="84" text-anchor="middle" font-size="9" fill="#667085">/ 100</text>
+    </svg>
+    <div class="label" style="color: {{ score_color }}">Sağlık skoru: {{ score_label }}</div>
+    <div class="counts muted" style="margin-top:8px">
+      <span><span class="badge b-critical">{{ counts.critical }}</span> kritik</span>
+      <span><span class="badge b-warning">{{ counts.warning }}</span> uyarı</span>
+      <span><span class="badge b-info">{{ counts.info }}</span> bilgi</span>
+    </div>
+  </div>
+  <div class="card">
+    <div class="grid">
+      {% for k, v in stats %}<div class="stat"><div class="k">{{ k }}</div><div class="v">{{ v }}</div></div>{% endfor %}
+    </div>
+    <div class="narrative" style="margin-top:14px">
+      <h2 style="margin-bottom:6px">{{ "Yapay zekâ özeti" if llm_summary else "Özet" }}</h2>
+      {% if llm_summary %}
+        {% for para in llm_summary.split("\n") if para.strip() %}<p>{{ para }}</p>{% endfor %}
+        <p class="note">Bu özet yerel dil modeli ({{ llm_model }}) tarafından yalnızca aşağıdaki bulgular kullanılarak üretildi.</p>
+      {% else %}
+        <p>{{ narrative.general }}</p>
+        {% if narrative.issues %}<p><b>En önemli sorunlar:</b></p><ol>{% for x in narrative.issues[:4] %}<li>{{ x }}</li>{% endfor %}</ol>{% endif %}
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section id="bulgular" class="card">
+  <h2>Bulgular ({{ health_findings | length }})</h2>
+  <div class="filters">
+    <button class="active" data-f="all">Tümü</button>
+    <button data-f="critical">Kritik</button>
+    <button data-f="warning">Uyarı</button>
+    <button data-f="info">Bilgi</button>
+  </div>
+  {% if not health_findings %}<p class="muted">Bulgu yok — uçuş verisi tüm kontrollerden geçti.</p>{% endif %}
+  {% for f in health_findings %}
+    {{ finding_card(f) }}
+  {% endfor %}
+</section>
+
+
+
+{% if security %}
+<section id="guvenlik" class="card security" style="border-left-color: {{ security.color }}">
+  <h2>Güvenlik Değerlendirmesi — risk: <span style="color: {{ security.color }}">{{ security.risk_level }}</span></h2>
+  <p class="note">{{ security.note }}</p>
+  {% if not security_findings %}<p class="muted">Saldırı veya yetkisiz müdahale belirtisi bulunmadı.</p>{% endif %}
+  {% for f in security_findings %}{{ finding_card(f) }}{% endfor %}
+</section>
+{% endif %}
+
+{% if map_html %}
+<section id="harita" class="card">
+  <h2>Rota haritası</h2>
+  <p class="muted" style="margin-top:-6px">Kırmızı/sarı kalın çizgiler sorunlu bölümleri, işaretler olayları gösterir. Sağ üstten katmanları açıp kapatabilirsiniz.</p>
+  <div class="map">{{ map_html | safe }}</div>
+</section>
+{% endif %}
+
+<section id="grafikler">
+  {% for key, title, html in plots %}
+    <div class="plot" id="wrap-{{ key }}">{{ html | safe }}</div>
+  {% endfor %}
+</section>
+
+<section id="zaman" class="two">
+  <div class="card">
+    <h2>Zaman çizelgesi</h2>
+    <table><tr><th>Zaman</th><th>Olay</th></tr>
+      {% for e in timeline %}<tr><td>{{ fmt_time(e.t) }}</td><td>{{ e.text }}</td></tr>{% endfor %}
+    </table>
+  </div>
+  <div class="card">
+    <h2>Modlar</h2>
+    <table><tr><th>Mod</th><th>Süre (arm'lı)</th></tr>
+      {% for m in modes %}<tr><td>{{ m.mode }}</td><td>{{ fmt_time(m.duration_s) }}</td></tr>{% endfor %}
+    </table>
+    <h2 style="margin-top:18px">Önerilen adımlar</h2>
+    <ol>{% for r in narrative.recommendations %}<li>{{ r }}</li>{% endfor %}</ol>
+  </div>
+</section>
+
+<section id="detay" class="two">
+  <div class="card">
+    <h2>Çalıştırılan analizler</h2>
+    <table><tr><th>Modül</th><th>Durum</th></tr>
+      {% for a in analyzers_run %}<tr><td>{{ a }}</td><td style="color:var(--ok)">çalıştı</td></tr>{% endfor %}
+      {% for a, why in analyzers_skipped.items() %}<tr><td>{{ a }}</td><td class="muted">atlandı ({{ why }})</td></tr>{% endfor %}
+    </table>
+  </div>
+  <div class="card">
+    <h2>Log bilgisi</h2>
+    <table>
+      {% for k, v in log_info %}<tr><td>{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}
+    </table>
+  </div>
+</section>
+
+<footer>flight-log-analyzer {{ version }} · {{ generated }} · Eşik değerleri başlangıç önerisidir; aracınıza göre <code>thresholds.yaml</code> ile ayarlayın.</footer>
+</main>
+<script>
+(function(){
+  // seviye filtresi
+  document.querySelectorAll('.filters button').forEach(function(b){
+    b.addEventListener('click', function(){
+      document.querySelectorAll('.filters button').forEach(function(x){ x.classList.remove('active'); });
+      b.classList.add('active');
+      var f = b.dataset.f;
+      document.querySelectorAll('#bulgular .finding').forEach(function(el){
+        el.style.display = (f === 'all' || el.dataset.sev === f) ? '' : 'none';
+      });
+    });
+  });
+  // bulguya tıkla → ilgili grafiğe git ve zaman aralığına yakınlaş
+  function zoom(div, t0, t1){
+    if (!window.Plotly || !div || !div.layout) return;
+    var upd = {};
+    Object.keys(div.layout).forEach(function(k){ if (/^xaxis\d*$/.test(k)) upd[k + '.range'] = [t0, t1]; });
+    if (!Object.keys(upd).length) upd['xaxis.range'] = [t0, t1];
+    Plotly.relayout(div, upd);
+  }
+  document.querySelectorAll('.finding').forEach(function(el){
+    el.addEventListener('click', function(ev){
+      if (ev.target.closest('details')) return;
+      var plots = (el.dataset.plots || '').split(',').filter(Boolean);
+      var t0 = parseFloat(el.dataset.t0), t1 = parseFloat(el.dataset.t1);
+      var first = null;
+      plots.forEach(function(p){
+        var wrap = document.getElementById('wrap-' + p);
+        if (!wrap) return;
+        if (!first) first = wrap;
+        var div = wrap.querySelector('.plotly-graph-div');
+        if (!isNaN(t0)) { var e = isNaN(t1) ? t0 + 5 : t1; var pad = Math.max(3, (e - t0) * 0.3); zoom(div, t0 - pad, e + pad); }
+      });
+      if (!first && plots.indexOf('map') >= 0) first = document.getElementById('harita');
+      if (first) { first.scrollIntoView({behavior:'smooth', block:'center'}); first.classList.remove('flash'); void first.offsetWidth; first.classList.add('flash'); }
+    });
+  });
+})();
+</script>
+</body>
+</html>

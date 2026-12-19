@@ -60,9 +60,15 @@ class AttitudeAnalyzer(BaseAnalyzer):
             )
 
         # ---------------------------------------------------------------- takip hatası
-        if has_des:
-            err_r = (att["des_roll"] - att["roll"]).to_numpy(dtype=float)
-            err_p = (att["des_pitch"] - att["pitch"]).to_numpy(dtype=float)
+        # Çarpma/ani tutum sıçraması sonrası veri kontrolcü performansını yansıtmaz: kes.
+        cut = [float(e["t"]) for e in log.events if e.get("type") == "crash"]
+        jump_t = self._first_jump_time(log, att, c)
+        if jump_t is not None:
+            cut.append(jump_t)
+        att_trk = att[att.index < min(cut) - 1.0] if cut else att
+        if has_des and len(att_trk) >= 20:
+            err_r = (att_trk["des_roll"] - att_trk["roll"]).to_numpy(dtype=float)
+            err_p = (att_trk["des_pitch"] - att_trk["pitch"]).to_numpy(dtype=float)
             stats = {}
             for ax, e in (("roll", err_r), ("pitch", err_p)):
                 e = e[np.isfinite(e)]
@@ -76,7 +82,7 @@ class AttitudeAnalyzer(BaseAnalyzer):
                 if (rms > warn or p99 > max_warn) and not osc:
                     sev = Severity.CRITICAL if rms > crit else Severity.WARNING
                     big = np.abs(err_r if worst == "roll" else err_p) > max(warn * 2, 5.0)
-                    iv = runs(big, att.index.to_numpy(dtype=float), 0.5)
+                    iv = runs(big, att_trk.index.to_numpy(dtype=float), 0.5)
                     axis_tr = {"roll": "Roll (yatış)", "pitch": "Pitch (yunuslama)"}[worst]
                     out.append(
                         self.finding(
@@ -157,6 +163,19 @@ class AttitudeAnalyzer(BaseAnalyzer):
                     )
                 )
         return out
+
+    @staticmethod
+    def _first_jump_time(log: FlightLog, att: Any, c: dict[str, Any]) -> float | None:
+        t = att.index.to_numpy(dtype=float)
+        if len(t) < 3:
+            return None
+        dt = np.diff(t)
+        d = np.maximum(np.abs(np.diff(att["roll"].to_numpy(dtype=float))), np.abs(np.diff(att["pitch"].to_numpy(dtype=float))))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            rate = np.where(dt > 0, d / dt, 0.0)
+        tilt = np.maximum(np.abs(att["roll"].to_numpy()), np.abs(att["pitch"].to_numpy()))[1:]
+        bad = (rate > float(c.get("jump_deg_per_s", 400.0))) | (tilt > 60.0)
+        return float(t[1:][np.argmax(bad)]) if bad.any() else None
 
     def _oscillation(self, log: FlightLog, att: Any, cfg: dict[str, Any], c: dict[str, Any]) -> Any:
         fmin, fmax = float(c.get("osc_min_hz", 2.0)), float(c.get("osc_max_hz", 15.0))
