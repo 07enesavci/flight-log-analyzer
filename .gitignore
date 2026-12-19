@@ -44,3 +44,6 @@ Thumbs.db
 
 # graphify
 graphify-out/
+
+# MkDocs çıktısı
+site/

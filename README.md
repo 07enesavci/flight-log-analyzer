@@ -130,7 +130,8 @@ Yeni bir kontrol eklemek için `src/fla/analyzers/` altına `BaseAnalyzer` alt s
 - [ ] Gerçek uçuş logları ile eşik kalibrasyonu ve doğrulama
 - [x] 3B uçuş yolu, sürü için animasyonlu tekrar
 - [ ] Harita üzerinde 3B tekrar (CesiumJS), sabit kanat (plane) için özel kontroller
-- [ ] PyPI yayını, MkDocs dokümantasyon sitesi
+- [x] MkDocs dokümantasyon sitesi (`mkdocs serve`)
+- [ ] PyPI yayını
 
 ## Katkı ve lisans
 

@@ -1,0 +1,35 @@
+site_name: flight-log-analyzer
+site_description: İHA uçuş loglarını (ArduPilot, PX4) otomatik analiz eden açık kaynak araç
+docs_dir: docs
+repo_url: https://github.com/flight-log-analyzer/flight-log-analyzer
+edit_uri: edit/main/docs/
+theme:
+  name: material
+  language: tr
+  palette:
+    - scheme: default
+      primary: indigo
+      toggle: {icon: material/weather-night, name: Koyu tema}
+    - scheme: slate
+      primary: indigo
+      toggle: {icon: material/weather-sunny, name: Açık tema}
+  features:
+    - navigation.instant
+    - navigation.sections
+    - content.code.copy
+    - search.highlight
+nav:
+  - Ana sayfa: index.md
+  - Kurulum: kurulum.md
+  - Kullanım: kullanim.md
+  - Analizler: analizler.md
+  - Katkı: katki.md
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.details
+plugins:
+  - search: {lang: [tr, en]}

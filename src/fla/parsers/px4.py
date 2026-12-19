@@ -92,7 +92,8 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:
         raise PX4ParseError("PX4 logları için pyulog gerekli: pip install pyulog") from exc
     path = str(path)
     try:
-        ulog = ULog(path, None, True)
+        # Yalnızca gereken konuları oku (gerçek loglarda 100+ konu olur); ham veri istenirse hepsi
+        ulog = ULog(path, None if keep_raw else TOPICS, True)
     except Exception as exc:
         raise PX4ParseError(f"ULog dosyası okunamadı: {exc}") from exc
     tp = _Topics(ulog)
