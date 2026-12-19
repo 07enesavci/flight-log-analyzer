@@ -52,7 +52,7 @@ def decimate(s: pd.Series | pd.DataFrame, max_points: int = MAX_POINTS) -> Any:
 def _line(fig: go.Figure, s: pd.Series, name: str, color: str | None = None, row: int | None = None,
           dash: str | None = None, width: float = 1.4, secondary_y: bool | None = None) -> None:  # fmt: skip
     s = decimate(s.dropna())
-    trace = go.Scattergl(
+    trace = go.Scatter(
         x=s.index.to_numpy(), y=s.to_numpy(), name=name, mode="lines",
         line={"color": color, "width": width, "dash": dash},
     )  # fmt: skip
@@ -336,6 +336,67 @@ def plot_power(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> 
     return _finish(fig, "Kart besleme voltajı", "V")
 
 
+def local_xy(lat: np.ndarray, lon: np.ndarray, lat0: float, lon0: float) -> tuple[np.ndarray, np.ndarray]:
+    """Enlem/boylamı (lat0, lon0) noktasına göre doğu/kuzey metreye çevirir (küçük alanlar için)."""
+    r = 6371000.0
+    e = np.radians(np.asarray(lon, dtype=float) - lon0) * r * np.cos(np.radians(lat0))
+    n = np.radians(np.asarray(lat, dtype=float) - lat0) * r
+    return e, n
+
+
+def plot_path3d(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    """Kalkış noktasına göre 3B uçuş yolu; renk zamanı, kırmızı noktalar sorunlu anları gösterir."""
+    g = log.gps
+    alt = altitude_series(log)
+    if g is None or alt is None or not {"lat", "lon"} <= set(g.columns):
+        return None
+    if "fix_type" in g:
+        g = g[g["fix_type"].fillna(0) >= 3]
+    g = g[(g["lat"].abs() > 1e-6) & (g["lon"].abs() > 1e-6)].dropna(subset=["lat", "lon"])
+    if len(g) < 10:
+        return None
+    g = decimate(g, 3000)
+    t = g.index.to_numpy(dtype=float)
+    e, n = local_xy(
+        g["lat"].to_numpy(), g["lon"].to_numpy(), float(g["lat"].iloc[0]), float(g["lon"].iloc[0])
+    )
+    z = np.interp(t, alt.index.to_numpy(dtype=float), alt.to_numpy(dtype=float))
+    if np.ptp(e) + np.ptp(n) + np.ptp(z) < 0.5:
+        return None
+    hover = [
+        f"t={ti:.1f} s<br>K {ni:.1f} m · D {ei:.1f} m<br>irtifa {zi:.1f} m"
+        for ti, ni, ei, zi in zip(t, n, e, z, strict=True)
+    ]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter3d(x=e, y=n, z=z, mode="lines", name="Uçuş yolu", text=hover, hoverinfo="text",
+                               line={"color": t, "colorscale": "Viridis", "width": 5,
+                                     "colorbar": {"title": "t (s)", "thickness": 12, "len": 0.6}}))  # fmt: skip
+    fig.add_trace(go.Scatter3d(x=e, y=n, z=np.zeros_like(z), mode="lines", name="Yer izdüşümü",
+                               line={"color": "#bbb", "width": 2}, hoverinfo="skip"))  # fmt: skip
+    bad = np.zeros(len(t), dtype=bool)
+    for f in findings:
+        if f.severity == Severity.INFO or f.t_start is None or f.category == "anomaly":
+            continue
+        end = f.t_end if f.t_end is not None else f.t_start + 1.0
+        bad |= (t >= f.t_start) & (t <= end)
+    if bad.any():
+        fig.add_trace(go.Scatter3d(x=e[bad], y=n[bad], z=z[bad], mode="markers", name="Sorunlu bölüm",
+                                   marker={"size": 3, "color": "#d62728"}, hoverinfo="skip"))  # fmt: skip
+    fig.add_trace(go.Scatter3d(x=[e[0]], y=[n[0]], z=[z[0]], mode="markers+text", text=["Başlangıç"],
+                               name="Başlangıç", marker={"size": 5, "color": "#2ca02c"}, showlegend=False))  # fmt: skip
+    span = max(float(np.ptp(e)), float(np.ptp(n)), 1.0)
+    aspect = {"x": max(float(np.ptp(e)) / span, 0.15), "y": max(float(np.ptp(n)) / span, 0.15),
+              "z": min(max(float(np.ptp(z)) / span, 0.3), 1.0)}  # fmt: skip
+    fig.update_layout(
+        title={"text": "3B uçuş yolu (kalkış noktasına göre)", "x": 0.01, "font": {"size": 14}},
+        height=520, margin={"l": 0, "r": 0, "t": 40, "b": 0}, template="plotly_white",
+        legend={"orientation": "h", "y": 0.02},
+        scene={"xaxis_title": "Doğu (m)", "yaxis_title": "Kuzey (m)", "zaxis_title": "İrtifa (m)",
+               "aspectmode": "manual", "aspectratio": aspect},
+    )  # fmt: skip
+    return fig
+
+
 def plot_anomaly(result: AnalysisResult) -> go.Figure | None:
     a = result.anomaly
     if not a or "series" not in a:
@@ -361,6 +422,7 @@ PLOTS: dict[str, Callable[[FlightLog, list[Finding], dict[str, Any]], go.Figure 
     "compass": plot_compass,
     "ekf": plot_ekf,
     "power": plot_power,
+    "path3d": plot_path3d,
 }
 
 PLOT_TITLES = {
@@ -374,6 +436,7 @@ PLOT_TITLES = {
     "compass": "Pusula",
     "ekf": "EKF",
     "power": "Güç",
+    "path3d": "3B uçuş yolu",
     "anomaly": "Anomali",
 }
 

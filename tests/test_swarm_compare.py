@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from fla.compare import compare_results, key_metrics
@@ -77,3 +78,25 @@ def test_compare(analyzed) -> None:  # type: ignore[no-untyped-def]
     assert all(m["verdict"] == "same" for m in same["metrics"])
     km = key_metrics(analyzed("low_battery"))
     assert km["min_cell_v"] is not None and km["min_cell_v"] < 3.6
+
+
+def test_swarm_plots_replay_and_decimation(swarm_paths: list[Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    import fla.swarm.report as sr
+
+    res = analyze_swarm([str(p) for p in swarm_paths], min_sep=3.0)
+    rp = sr._replay_plot(res)
+    assert rp is not None and rp.frames and len(rp.data) == 2 * len(res.tracks)
+    assert {tr.type for tr in rp.data} == {"scatter"}
+    assert rp.layout.sliders[0].steps and rp.layout.updatemenus[0].buttons[0].label.endswith("Oynat")
+    full = sr._dist_plot(res)
+    assert full is not None and full.data[0].type == "scatter"
+    true_min = min(float(np.nanmin(d)) for d in res.distance_series.values())
+    # seyreltme ihlal minimumunu kaybetmemeli
+    monkeypatch.setattr(sr, "MAX_POINTS", 50)
+    small = sr._dist_plot(res)
+    assert small is not None and len(small.data[0].x) <= 60
+    assert min(float(np.nanmin(np.asarray(tr.y, dtype=float))) for tr in small.data) == pytest.approx(
+        true_min
+    )
+    html = sr.render_swarm_html(res, offline=False)
+    assert 'id="tekrar"' in html

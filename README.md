@@ -16,8 +16,8 @@ Mission Planner veya Flight Review ile log incelemek, hangi grafiğe neden bakı
 | 🛡️ **Güvenlik analizi** | GPS aldatma (spoofing) belirtileri (GPS–IMU, GPS–baro tutarsızlığı, sistematik kayma, uydu/zaman sıçraması), uçuşta parametre/görev değişikliği, kumandasız mod değişikliği. |
 | 🤖 **ML anomali tespiti** | Isolation Forest, One-Class SVM, autoencoder, LSTM autoencoder (PyTorch, isteğe bağlı). Kuralların kaçırabileceği durumları işaretler ve en çok sapan sinyalleri açıklar. |
 | 💬 **Yerel LLM özeti** | Ollama veya LM Studio ile Türkçe özet ve "log hakkında soru sor". Yalnızca bulgulara dayanır; uydurma sayıları otomatik işaretler. İsteğe bağlıdır. |
-| 🛸 **Sürü analizi** | GPS zamanıyla senkronizasyon, araçlar arası mesafe, minimum ayrılma ihlali, formasyon hatası, filo sağlık tablosu. |
-| 📊 **Raporlar** | Tek dosyalık etkileşimli HTML (çevrimdışı çalışır), PDF, JSON. Bulguya tıklayınca grafik o anı yakınlaştırır. |
+| 🛸 **Sürü analizi** | GPS zamanıyla senkronizasyon, araçlar arası mesafe, minimum ayrılma ihlali, formasyon hatası, filo sağlık tablosu, animasyonlu kuşbakışı tekrar. |
+| 📊 **Raporlar** | Tek dosyalık etkileşimli HTML (çevrimdışı çalışır), PDF, JSON. Bulguya tıklayınca grafik o anı yakınlaştırır. 3B uçuş yolu, FFT spektrumu (ArduPilot batch sampler dahil). |
 | 🖥️ **Arayüzler** | Renkli CLI, Streamlit web arayüzü, FastAPI REST servisi. |
 | ⚖️ **Öncesi / sonrası** | İki uçuşu karşılaştırır (ör. PID ayarı öncesi/sonrası): metrik değişimleri, giderilen/yeni bulgular, parametre farkları. |
 | 🧪 **Simülatör** | 22 etiketli arıza senaryosu üreten dahili uçuş simülatörü. SITL olmadan deneme ve test yapılabilir. |
@@ -128,7 +128,8 @@ Yeni bir kontrol eklemek için `src/fla/analyzers/` altına `BaseAnalyzer` alt s
 - [x] Yerel LLM özeti + RAG
 - [x] Sürü analizi, öncesi/sonrası karşılaştırma
 - [ ] Gerçek uçuş logları ile eşik kalibrasyonu ve doğrulama
-- [ ] 3B uçuş tekrarı (CesiumJS), sabit kanat (plane) için özel kontroller
+- [x] 3B uçuş yolu, sürü için animasyonlu tekrar
+- [ ] Harita üzerinde 3B tekrar (CesiumJS), sabit kanat (plane) için özel kontroller
 - [ ] PyPI yayını, MkDocs dokümantasyon sitesi
 
 ## Katkı ve lisans

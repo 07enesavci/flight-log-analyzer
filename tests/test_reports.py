@@ -124,3 +124,24 @@ def test_package_data_not_gitignored() -> None:
     if out.returncode == 128:
         pytest.skip("git deposu değil")
     assert out.stdout.strip() == "", f"Yok sayılan paket dosyaları: {out.stdout}"
+
+
+def test_figures_do_not_use_webgl(analyzed) -> None:  # type: ignore[no-untyped-def]
+    """Tarayıcılar ~16 WebGL bağlamına izin verir; fazlası en eski grafikleri boşaltır.
+    Bu yüzden 2B grafikler SVG (Scatter) olmalı; tek WebGL kullanıcısı 3B uçuş yolu."""
+    from fla.config import load_config
+    from fla.report.plots import all_figures
+
+    figs = all_figures(analyzed("normal_mission"), load_config())
+    assert "path3d" in figs
+    gl = [k for k, f in figs.items() for tr in f.data if tr.type in ("scattergl", "heatmapgl")]
+    assert not gl, gl
+    n3d = sum(1 for f in figs.values() for tr in f.data if tr.type == "scatter3d")
+    assert n3d >= 2  # yol + yer izdüşümü
+
+
+def test_path3d_none_without_gps() -> None:
+    from fla.models import FlightLog
+    from fla.report.plots import plot_path3d
+
+    assert plot_path3d(FlightLog("x", "ardupilot", "copter"), [], {}) is None

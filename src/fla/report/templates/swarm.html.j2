@@ -53,6 +53,7 @@
   </section>
   {% if dist_plot %}<section id="mesafe" class="plot">{{ dist_plot | safe }}</section>{% endif %}
   {% if alt_plot %}<section class="plot">{{ alt_plot | safe }}</section>{% endif %}
+  {% if replay_plot %}<section id="tekrar" class="plot">{{ replay_plot | safe }}</section>{% endif %}
   {% if violations %}
   <section class="card"><h2>Ayrılma ihlalleri</h2>
     <table><tr><th>Çift</th><th>Başlangıç</th><th>Bitiş</th><th>En yakın</th></tr>
