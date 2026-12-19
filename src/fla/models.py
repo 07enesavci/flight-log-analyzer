@@ -172,7 +172,11 @@ class AnalysisResult:
 
     @property
     def health_findings(self) -> list[Finding]:
-        return [f for f in self.findings if f.category != "security"]
+        return [f for f in self.findings if f.category not in ("security", "anomaly")]
+
+    @property
+    def anomaly_findings(self) -> list[Finding]:
+        return [f for f in self.findings if f.category == "anomaly"]
 
     @property
     def security_findings(self) -> list[Finding]:
@@ -221,14 +225,15 @@ class AnalysisResult:
 def compute_score(findings: list[Finding], weights: dict[str, float] | None = None) -> int:
     """Sağlık skoru: 100'den başla, CRITICAL −20, WARNING −7, INFO 0; alt sınır 0.
 
-    Güvenlik bulguları sağlık skorunu etkilemez (ayrı risk seviyesi olarak raporlanır).
+    Güvenlik bulguları (ayrı risk seviyesi olarak raporlanır) ve ML anomali
+    bulguları (doğrulanmamış işaretler) sağlık skorunu etkilemez.
     """
     w = {"critical": 20.0, "warning": 7.0, "info": 0.0}
     if weights:
         w.update(weights)
     score = 100.0
     for f in findings:
-        if f.category == "security":
+        if f.category in ("security", "anomaly"):
             continue
         score -= w.get(f.severity.value, 0.0)
     return int(max(0, min(100, round(score))))

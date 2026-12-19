@@ -262,6 +262,16 @@ def render_pdf(result: AnalysisResult, cfg: dict[str, Any] | None = None, llm_su
         for f in result.security_findings:
             finding_block(f)
 
+    if result.anomaly:
+        pdf.h2(f"ML Anomali Tespiti ({result.anomaly.get('model', '')})")
+        pdf.para(
+            f"{result.anomaly.get('n_windows', 0)} pencere incelendi; eşik üstü oran "
+            f"%{100 * result.anomaly.get('anomaly_fraction', 0):.1f}. ML bulguları sağlık skoruna dahil edilmez.",
+            8.5,
+        )
+        for f in result.anomaly_findings:
+            finding_block(f)
+
     pdf.h2("Önerilen adımlar")
     for i, rec in enumerate(nar["recommendations"], 1):
         pdf.para(f"{i}. {rec}", 9)

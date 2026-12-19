@@ -30,7 +30,7 @@ class ModeChangeAnalyzer(BaseAnalyzer):
         rc = log.rcin
         if rc is None:
             return None
-        ch = int(log.params.get("FLTMODE_CH", log.params.get("COM_FLTMODE_CH", 5)) or 5)
+        ch = int(log.params.get("FLTMODE_CH", log.params.get("RC_MAP_FLTMODE", 5)) or 5)
         col = f"c{ch}"
         if col not in rc:
             return None
