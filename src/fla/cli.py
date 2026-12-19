@@ -172,7 +172,7 @@ def analyze(
 
     files = collect_logs(logs)
     if not files:
-        err.print("[red]Analiz edilecek log bulunamadı.[/]")
+        err.print("[red]Analiz edilecek log bulunamadı[/] (desteklenen uzantılar: .bin, .log, .ulg).")
         raise typer.Exit(1)
     if fail_on and fail_on not in ("warning", "critical"):
         err.print("[red]--fail-on yalnızca 'warning' veya 'critical' olabilir.[/]")
@@ -207,7 +207,8 @@ def analyze(
             err.print(f"[red]Hata:[/] {escape(str(exc))}")
             raise typer.Exit(1) from exc
         except (UnsupportedFormatError, FileNotFoundError, ValueError) as exc:
-            err.print(f"[red]{path.name}: okunamadı —[/] {escape(str(exc))}")
+            msg = str(exc).removeprefix(f"{path}: ").removeprefix(f"{path.name}: ")
+            err.print(f"[red]{path.name}: okunamadı —[/] {escape(msg)}")
             if not multi:
                 raise typer.Exit(1) from exc
             continue
