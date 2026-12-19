@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from html import escape
 from typing import Any
 
 import numpy as np
@@ -67,7 +68,7 @@ def flight_map(result: AnalysisResult) -> Any | None:
         seg = [p for p, k in zip(pts, mask, strict=True) if k]
         folium.PolyLine(
             seg, color=f.severity.color, weight=7, opacity=0.75,
-            tooltip=f"{f.code}: {f.title} ({fmt_time(f.t_start)}–{fmt_time(t1)})",
+            tooltip=escape(f"{f.code}: {f.title} ({fmt_time(f.t_start)}–{fmt_time(t1)})"),
         ).add_to(bad)  # fmt: skip
     bad.add_to(m)
 
@@ -82,7 +83,7 @@ def flight_map(result: AnalysisResult) -> Any | None:
         i = int(np.clip(np.searchsorted(t, e["t"]), 0, len(t) - 1))
         color, icon = icons[typ]
         folium.Marker(
-            pts[i], tooltip=f"{fmt_time(e['t'])} — {e.get('text', typ)}",
+            pts[i], tooltip=escape(f"{fmt_time(e['t'])} — {e.get('text', typ)}"),
             icon=folium.Icon(color=color, icon=icon),
         ).add_to(ev)  # fmt: skip
     ev.add_to(m)
@@ -95,7 +96,7 @@ def flight_map(result: AnalysisResult) -> Any | None:
         wp = folium.FeatureGroup(name="Görev noktaları")
         for c in cmds:
             folium.CircleMarker((c["lat"], c["lon"]), radius=4, color="#9467bd", fill=True,
-                                tooltip=f"WP {c.get('num')} ({fmt_time(c['t'])})").add_to(wp)  # fmt: skip
+                                tooltip=escape(f"WP {c.get('num')} ({fmt_time(c['t'])})")).add_to(wp)  # fmt: skip
         wp.add_to(m)
     folium.LayerControl(collapsed=True).add_to(m)
     m.fit_bounds(
@@ -106,13 +107,18 @@ def flight_map(result: AnalysisResult) -> Any | None:
     return m
 
 
-def swarm_map(logs: list[FlightLog], names: list[str], violations: list[dict[str, Any]] | None = None) -> Any | None:
+def swarm_map(
+    logs: list[FlightLog], names: list[str], violations: list[dict[str, Any]] | None = None
+) -> Any | None:
     try:
         import folium
     except ImportError:  # pragma: no cover
         return None
-    tracks = [(n, _valid_track(lg)) for n, lg in zip(names, logs, strict=True)]
-    tracks = [(n, g) for n, g in tracks if g is not None]
+    tracks: list[tuple[str, pd.DataFrame]] = []
+    for n, lg in zip(names, logs, strict=True):
+        g = _valid_track(lg)
+        if g is not None:
+            tracks.append((n, g))
     if not tracks:
         return None
     lat = float(np.median([g["lat"].median() for _, g in tracks]))
@@ -121,16 +127,18 @@ def swarm_map(logs: list[FlightLog], names: list[str], violations: list[dict[str
     for i, (name, g) in enumerate(tracks):
         color = ROUTE_COLORS[i % len(ROUTE_COLORS)]
         fg = folium.FeatureGroup(name=name)
-        folium.PolyLine(list(zip(g["lat"], g["lon"], strict=True)), color=color, weight=3, tooltip=name).add_to(fg)
+        folium.PolyLine(
+            list(zip(g["lat"], g["lon"], strict=True)), color=color, weight=3, tooltip=escape(name)
+        ).add_to(fg)
         folium.CircleMarker((g["lat"].iloc[0], g["lon"].iloc[0]), radius=6, color=color, fill=True,
-                            tooltip=f"{name} başlangıç").add_to(fg)  # fmt: skip
+                            tooltip=escape(f"{name} başlangıç")).add_to(fg)  # fmt: skip
         fg.add_to(m)
     if violations:
         vg = folium.FeatureGroup(name="Ayrılma ihlalleri")
         for v in violations[:200]:
             if v.get("lat") is not None:
                 folium.CircleMarker((v["lat"], v["lon"]), radius=8, color="#d62728", fill=True, fill_opacity=0.6,
-                                    tooltip=f"{v['a']}–{v['b']}: {v['dist']:.1f} m").add_to(vg)  # fmt: skip
+                                    tooltip=escape(f"{v['a']}–{v['b']}: {v['dist']:.1f} m")).add_to(vg)  # fmt: skip
         vg.add_to(m)
     folium.LayerControl(collapsed=False).add_to(m)
     all_lat = np.concatenate([g["lat"].to_numpy() for _, g in tracks])

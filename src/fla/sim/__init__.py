@@ -1,1 +1,1 @@
-﻿"""Sentetik uçuş logu üretimi (test ve demo için)."""
+"""Sentetik uçuş logu üretimi (test ve demo için)."""

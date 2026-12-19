@@ -90,7 +90,9 @@ def save(flight: FlightLog) -> Path | None:
             "autopilot": flight.autopilot,
             "vehicle_type": flight.vehicle_type,
             "firmware_version": flight.firmware_version,
-            "start_time_utc": flight.start_time_utc.isoformat() if flight.start_time_utc is not None else None,
+            "start_time_utc": flight.start_time_utc.isoformat()
+            if flight.start_time_utc is not None
+            else None,
             "duration_s": flight.duration_s,
             "board": flight.board,
             "events": flight.events,
@@ -144,7 +146,7 @@ def load(path: str | Path) -> FlightLog | None:
         flight.params = meta.get("params", {})
         flight.param_changes = meta.get("param_changes", [])
         flight.commands = meta.get("commands", [])
-        flight.motor_pwm_range = tuple(meta.get("motor_pwm_range", (1000.0, 2000.0)))  # type: ignore[assignment]
+        flight.motor_pwm_range = tuple(meta.get("motor_pwm_range", (1000.0, 2000.0)))
         flight.meta = dict(meta.get("meta", {}))
         flight.meta["from_cache"] = True
         return flight

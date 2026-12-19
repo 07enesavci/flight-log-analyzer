@@ -27,7 +27,7 @@ class CompassAnalyzer(BaseAnalyzer):
     required = ["mag"]
     order = 50
 
-    def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:  # noqa: C901
+    def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:
         c = self.section(cfg, "compass")
         mag = airborne_part(log.mag, log, cfg)
         assert mag is not None
@@ -74,12 +74,17 @@ class CompassAnalyzer(BaseAnalyzer):
                 slope = float(np.sum(rb * ri) / np.sum(ri**2)) if np.sum(ri**2) > 0 else 0.0
                 span = float(np.percentile(ref[ok], 95) - np.percentile(ref[ok], 5))
                 impact = abs(slope) * span / b_med
-                warn_r, crit_r = float(c.get("current_corr_warn", 0.5)), float(c.get("current_corr_critical", 0.75))
+                warn_r, crit_r = (
+                    float(c.get("current_corr_warn", 0.5)),
+                    float(c.get("current_corr_critical", 0.75)),
+                )
                 min_impact = float(c.get("current_impact_warn", 0.03))
                 if abs(r) > warn_r and impact > min_impact:
                     corr_found = True
                     motct = log.params.get("COMPASS_MOTCT")
-                    sev = Severity.CRITICAL if abs(r) > crit_r and impact > 2 * min_impact else Severity.WARNING
+                    sev = (
+                        Severity.CRITICAL if abs(r) > crit_r and impact > 2 * min_impact else Severity.WARNING
+                    )
                     out.append(
                         self.finding(
                             "MAG_CURRENT_CORRELATION",

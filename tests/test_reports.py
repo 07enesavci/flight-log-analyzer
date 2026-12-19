@@ -1,0 +1,98 @@
+"""HTML/PDF rapor, grafik ve harita testleri."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from fla.config import load_config
+
+
+@pytest.mark.parametrize("name", ["high_vibration", "gps_spoofing", "crash", "normal_mission"])
+def test_html_report(name: str, analyzed, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    from fla.report.html import render_html, write_html
+
+    r = analyzed(name)
+    html = render_html(r, offline=False)
+    assert html.startswith("<!DOCTYPE html>") and "</html>" in html
+    assert 'src="https://cdn.plot.ly' in html
+    for f in r.findings:
+        assert f.code in html
+    assert "Sağlık" in html or "skor" in html.lower()
+    if r.security_findings:
+        assert "Güvenlik" in html
+    p = write_html(r, tmp_path / "r.html", offline=True)
+    text = p.read_text(encoding="utf-8")
+    assert 'src="https://cdn.plot.ly' not in text and len(text) > 1_000_000  # plotly.js gömülü (çevrimdışı)
+
+
+def test_html_with_llm_and_escaping(analyzed) -> None:  # type: ignore[no-untyped-def]
+    from fla.report.html import render_html
+
+    r = analyzed("normal_hover")
+    html = render_html(r, llm_summary="<script>alert(1)</script> özet", llm_model="test", offline=False)
+    assert "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html
+
+
+def test_pdf_report(analyzed, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    from fla.report.pdf import render_pdf, write_pdf
+
+    data = render_pdf(analyzed("high_vibration"), llm_summary="Kısa özet: ğüşiöç")
+    assert data[:5] == b"%PDF-" and len(data) > 20_000
+    p = write_pdf(analyzed("gps_spoofing"), tmp_path / "x.pdf")
+    assert p.stat().st_size > 20_000
+
+
+def test_all_figures(analyzed) -> None:  # type: ignore[no-untyped-def]
+    from fla.report.plots import PLOT_TITLES, all_figures, decimate, raw_plot
+
+    r = analyzed("normal_mission")
+    figs = all_figures(r, load_config())
+    assert {
+        "overview",
+        "vibration",
+        "battery",
+        "motors",
+        "attitude",
+        "gps_quality",
+        "compass",
+        "ekf",
+        "power",
+    } <= set(figs)
+    assert set(figs) <= set(PLOT_TITLES)
+    for fig in figs.values():
+        for tr in fig.data:
+            assert len(tr.x) <= 12_000  # seyreltme (decimation) çalışmalı
+    assert raw_plot(r.log, "battery", ["voltage", "current"]) is not None
+    assert raw_plot(r.log, "yok", ["a"]) is None
+    import pandas as pd
+
+    s = pd.Series(range(100_000), index=[i / 100 for i in range(100_000)], dtype=float)
+    assert len(decimate(s, 2000)) <= 4000
+
+
+def test_maps(analyzed) -> None:  # type: ignore[no-untyped-def]
+    from fla.report.maps import flight_map, map_html
+
+    m = flight_map(analyzed("gps_glitch"))
+    assert m is not None
+    html = map_html(m)
+    assert "leaflet" in html.lower() and "GPS_JUMP" in html
+    assert map_html(None) == ""
+    from fla.models import AnalysisResult, FlightLog
+
+    empty = AnalysisResult(log=FlightLog("x", "ardupilot", "copter"), findings=[], score=100, summary={})
+    assert flight_map(empty) is None
+
+
+def test_map_escapes_log_text(analyzed) -> None:  # type: ignore[no-untyped-def]
+    import copy
+
+    from fla.report.maps import flight_map, map_html
+
+    r = copy.copy(analyzed("normal_mission"))
+    r.log = copy.copy(r.log)
+    r.log.events = [*r.log.events, {"t": 30.0, "type": "failsafe", "text": "<img src=x onerror=alert(1)>"}]
+    html = map_html(flight_map(r))
+    assert "<img src=x onerror" not in html

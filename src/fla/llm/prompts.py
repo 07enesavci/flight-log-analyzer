@@ -9,6 +9,7 @@ Uydurmayı (halüsinasyon) azaltmak için:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from typing import Any
@@ -54,7 +55,11 @@ def result_context(result: Any, max_findings: int = 25) -> dict[str, Any]:
             "firmware": result.log.firmware_version,
         },
         "sağlık_skoru": f"{result.score}/100 ({result.score_label})",
-        "özet": {k: (round(v, 2) if isinstance(v, float) else v) for k, v in s.items() if k in keep and v is not None},
+        "özet": {
+            k: (round(v, 2) if isinstance(v, float) else v)
+            for k, v in s.items()
+            if k in keep and v is not None
+        },
         "modlar": [{"mod": m["mode"], "süre_s": round(m["duration_s"], 1)} for m in s.get("modes", [])][:12],
         "bulgular": findings,
         "güvenlik_risk": (result.security or {}).get("risk_level"),
@@ -79,14 +84,14 @@ NUM_RE = re.compile(r"(?<![\w.])-?\d+(?:[.,]\d+)?")
 def unsupported_numbers(answer: str, result: Any) -> list[str]:
     """Yanıtta geçen ama analiz bağlamında hiç bulunmayan sayılar (olası uydurma)."""
     ctx_text = json.dumps(result_context(result, max_findings=200), ensure_ascii=False)
-    ctx_text += " " + context_for(" ".join(f.code for f in result.findings), [f.code for f in result.findings])
+    ctx_text += " " + context_for(
+        " ".join(f.code for f in result.findings), [f.code for f in result.findings]
+    )
     ctx_nums = {n.replace(",", ".") for n in NUM_RE.findall(ctx_text)}
     ctx_vals = set()
     for n in ctx_nums:
-        try:
+        with contextlib.suppress(ValueError):
             ctx_vals.add(round(float(n), 1))
-        except ValueError:
-            pass
     bad = []
     for n in NUM_RE.findall(answer):
         v = n.replace(",", ".")
@@ -105,8 +110,8 @@ def unsupported_numbers(answer: str, result: Any) -> list[str]:
 def _with_check(text: str, result: Any) -> str:
     bad = unsupported_numbers(text, result)
     if bad:
-        text += (
-            "\n\nNot: Yanıttaki şu sayılar analiz verisinde bulunamadı, doğrulayın: " + ", ".join(bad[:10])
+        text += "\n\nNot: Yanıttaki şu sayılar analiz verisinde bulunamadı, doğrulayın: " + ", ".join(
+            bad[:10]
         )
     return text
 

@@ -1,0 +1,80 @@
+"""REST API (FastAPI) ve web arayüzü (Streamlit AppTest) testleri."""
+
+from __future__ import annotations
+
+import warnings
+from pathlib import Path
+
+import pytest
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+
+
+@pytest.fixture(scope="module")
+def client():  # type: ignore[no-untyped-def]
+    from fastapi.testclient import TestClient
+
+    from fla.web.api.app import app
+
+    return TestClient(app)
+
+
+def test_health_and_analyzers(client) -> None:  # type: ignore[no-untyped-def]
+    assert client.get("/health").json()["status"] == "ok"
+    names = {a["name"] for a in client.get("/analyzers").json()}
+    assert {"vibration", "gps_spoofing"} <= names
+
+
+def test_analyze_endpoint(client, bin_logs: dict[str, Path]) -> None:  # type: ignore[no-untyped-def]
+    with open(bin_logs["high_vibration"], "rb") as fh:
+        r = client.post("/analyze", files={"file": ("v.bin", fh)})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["file"] == "v.bin" and d["score"] < 60 and d["findings"]
+    with open(bin_logs["normal_hover"], "rb") as fh:
+        r = client.post("/analyze?profile=yok", files={"file": ("n.bin", fh)})
+    assert r.status_code == 400
+
+
+def test_report_endpoint(client, bin_logs: dict[str, Path]) -> None:  # type: ignore[no-untyped-def]
+    for fmt, ctype in (("pdf", "application/pdf"), ("html", "text/html")):
+        with open(bin_logs["gps_loss"], "rb") as fh:
+            r = client.post(f"/report?format={fmt}", files={"file": ("g.bin", fh)})
+        assert r.status_code == 200 and r.headers["content-type"].startswith(ctype)
+    with open(bin_logs["gps_loss"], "rb") as fh:
+        assert client.post("/report?format=doc", files={"file": ("g.bin", fh)}).status_code == 422
+
+
+def test_api_errors(client, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    assert client.post("/analyze", files={"file": ("a.txt", b"x")}).status_code == 415
+    assert client.post("/analyze", files={"file": ("a.bin", b"junk" * 10)}).status_code == 422
+    import fla.web.api.app as api
+
+    monkeypatch.setattr(api, "MAX_UPLOAD_MB", 0.00001)
+    assert client.post("/analyze", files={"file": ("a.bin", b"x" * 100)}).status_code == 413
+
+
+def test_swarm_endpoint(client, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    from fla.sim.swarm import generate_swarm
+
+    paths = generate_swarm(tmp_path)
+    files = [("files", (p.name, p.read_bytes())) for p in paths]
+    r = client.post("/swarm?min_sep=3", files=files)
+    assert r.status_code == 200 and r.json()["min_distance_m"] < 3
+    assert client.post("/swarm", files=files[:1]).status_code == 400
+
+
+@pytest.mark.slow
+def test_streamlit_app_demo() -> None:
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(
+        str(Path(__file__).parents[1] / "src/fla/web/streamlit_app.py"), default_timeout=180
+    )
+    at.run()
+    assert not at.exception
+    assert any("yükleyin" in h.value for h in at.header)
+    at.sidebar.selectbox[0].select("gps_loss").run()
+    assert not at.exception
+    assert len(at.expander) >= 3
+    assert any("gps_loss" in m.value for m in at.markdown)

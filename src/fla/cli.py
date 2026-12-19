@@ -60,10 +60,14 @@ def _version_cb(value: bool) -> None:
 
 @app.callback()
 def main_cb(
-    version: bool = typer.Option(False, "--version", "-V", callback=_version_cb, is_eager=True, help="Sürümü göster."),
+    version: bool = typer.Option(
+        False, "--version", "-V", callback=_version_cb, is_eager=True, help="Sürümü göster."
+    ),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Ayrıntılı günlük (hata ayıklama)."),
 ) -> None:
-    logging.basicConfig(level=logging.DEBUG if verbose else logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.WARNING, format="%(levelname)s %(name)s: %(message)s"
+    )
 
 
 # ---------------------------------------------------------------------- yardımcılar
@@ -137,7 +141,9 @@ def _severity_rank(level: str) -> int:
 def analyze(
     logs: list[Path] = typer.Argument(..., help="Log dosyaları veya klasörler (.bin, .ulg, .log)."),
     out: Path | None = typer.Option(None, "--out", "-o", help="Rapor dosyası (tek log) veya klasörü."),
-    json_out: bool = typer.Option(False, "--json", help="Sonucu JSON olarak stdout'a yaz (terminal tablosu yerine)."),
+    json_out: bool = typer.Option(
+        False, "--json", help="Sonucu JSON olarak stdout'a yaz (terminal tablosu yerine)."
+    ),
     pdf: bool = typer.Option(False, "--pdf", help="HTML'e ek olarak PDF rapor üret."),
     no_report: bool = typer.Option(False, "--no-report", help="HTML rapor üretme (yalnızca terminal)."),
     config: Path | None = typer.Option(None, "--config", "-c", help="Kendi eşik dosyanız (YAML)."),
@@ -148,9 +154,13 @@ def analyze(
     model: str | None = typer.Option(None, "--model", help="Ollama model adı (ör. qwen2.5:7b)."),
     only: list[str] | None = typer.Option(None, "--only", help="Yalnızca bu modüller (tekrarlanabilir)."),
     exclude: list[str] | None = typer.Option(None, "--exclude", help="Bu modülleri atla."),
-    hide_info: bool = typer.Option(False, "--hide-info", help="Terminalde BİLGİ seviyesindeki bulguları gizle."),
+    hide_info: bool = typer.Option(
+        False, "--hide-info", help="Terminalde BİLGİ seviyesindeki bulguları gizle."
+    ),
     open_report: bool = typer.Option(False, "--open", help="Raporu tarayıcıda aç."),
-    cdn: bool = typer.Option(False, "--cdn", help="Plotly'yi CDN'den yükle (daha küçük HTML, internet gerekir)."),
+    cdn: bool = typer.Option(
+        False, "--cdn", help="Plotly'yi CDN'den yükle (daha küçük HTML, internet gerekir)."
+    ),
     fail_on: str | None = typer.Option(
         None, "--fail-on", help="Bu seviyede bulgu varsa çıkış kodu 2 (CI için): warning | critical."
     ),
@@ -184,15 +194,20 @@ def analyze(
             ) as prog:  # fmt: skip
                 task = prog.add_task(f"{path.name}: okunuyor", total=1.0)
 
-                def progress(msg: str, frac: float, _task: Any = task, _prog: Any = prog, _p: Path = path) -> None:
+                def progress(
+                    msg: str, frac: float, _task: Any = task, _prog: Any = prog, _p: Path = path
+                ) -> None:
                     _prog.update(_task, completed=frac, description=f"{_p.name}: {msg}")
 
                 result = analyze_path(
                     str(path), config_path=str(config) if config else None, profile=profile,
                     use_cache=not no_cache, ml=ml, only=only or None, exclude=exclude or None, progress=progress,
                 )  # fmt: skip
+        except KeyError as exc:  # bilinmeyen modül adı (--only/--exclude)
+            err.print(f"[red]Hata:[/] {escape(str(exc))}")
+            raise typer.Exit(1) from exc
         except (UnsupportedFormatError, FileNotFoundError, ValueError) as exc:
-            err.print(f"[red]{path.name}: okunamadı —[/] {exc}")
+            err.print(f"[red]{path.name}: okunamadı —[/] {escape(str(exc))}")
             if not multi:
                 raise typer.Exit(1) from exc
             continue
@@ -212,7 +227,9 @@ def analyze(
         else:
             print_result(result, show_info=not hide_info)
             if llm_text:
-                console.print(Panel(Text(llm_text), title=f"Yapay zekâ özeti ({llm_model})", border_style="blue"))
+                console.print(
+                    Panel(Text(llm_text), title=f"Yapay zekâ özeti ({llm_model})", border_style="blue")
+                )
             elif not llm:
                 from fla.narrative import build_narrative
 
@@ -273,7 +290,9 @@ def _llm_summary(result: Any, model: str | None) -> tuple[str | None, str | None
 
 # ---------------------------------------------------------------------- info / params
 @app.command()
-def info(log: Path = typer.Argument(..., help="Log dosyası."), no_cache: bool = typer.Option(False, "--no-cache")) -> None:
+def info(
+    log: Path = typer.Argument(..., help="Log dosyası."), no_cache: bool = typer.Option(False, "--no-cache")
+) -> None:
     """Log hakkında özet bilgi: sürüm, süre, mesaj tipleri, kullanılabilir tablolar."""
     from fla.parsers import load_log
     from fla.summary import flight_summary
@@ -347,7 +366,9 @@ def params(
 @app.command()
 def demo(
     directory: Path = typer.Argument(Path("demo_logs"), help="Logların yazılacağı klasör."),
-    scenario: list[str] | None = typer.Option(None, "--scenario", "-s", help="Senaryo adı/no (tekrarlanabilir)."),
+    scenario: list[str] | None = typer.Option(
+        None, "--scenario", "-s", help="Senaryo adı/no (tekrarlanabilir)."
+    ),
     seed: int = typer.Option(0, help="Rastgelelik tohumu."),
     run: bool = typer.Option(True, "--analyze/--no-analyze", help="Üretilen logları analiz et."),
     px4: bool = typer.Option(False, "--px4", help="PX4 ULog (.ulg) formatında da üret."),
@@ -425,7 +446,9 @@ def swarm(
     logs: list[Path] = typer.Argument(..., help="Sürüdeki her İHA'nın logu."),
     min_sep: float = typer.Option(3.0, "--min-sep", help="Minimum güvenli ayrılma mesafesi (m)."),
     out: Path = typer.Option(Path("filo_raporu.html"), "--out", "-o", help="Filo raporu (HTML)."),
-    formation: Path | None = typer.Option(None, "--formation", help="Hedef formasyon dosyası (JSON, isteğe bağlı)."),
+    formation: Path | None = typer.Option(
+        None, "--formation", help="Hedef formasyon dosyası (JSON, isteğe bağlı)."
+    ),
     json_out: bool = typer.Option(False, "--json", help="Sonucu JSON olarak yaz."),
     open_report: bool = typer.Option(False, "--open", help="Raporu tarayıcıda aç."),
 ) -> None:
@@ -438,9 +461,13 @@ def swarm(
         err.print("[red]Sürü analizi için en az 2 log gerekli.[/]")
         raise typer.Exit(1)
     with console.status("Loglar okunuyor ve senkronize ediliyor..."):
-        res = analyze_swarm([str(f) for f in files], min_sep=min_sep, formation_path=str(formation) if formation else None)
+        res = analyze_swarm(
+            [str(f) for f in files], min_sep=min_sep, formation_path=str(formation) if formation else None
+        )
     if json_out:
-        sys.stdout.buffer.write(json.dumps(res.to_dict(), ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
+        sys.stdout.buffer.write(
+            json.dumps(res.to_dict(), ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
+        )
     else:
         t = Table(title="Filo sağlık tablosu", header_style="bold")
         for c in ("İHA", "Skor", "Kritik", "Uyarı", "Senkron"):
@@ -454,8 +481,10 @@ def swarm(
             style = "red" if md < min_sep else "green"
             console.print(f"Minimum araçlar arası mesafe: [{style}]{md:.1f} m[/] ({res.min_pair})")
         for f in res.findings:
-            console.print(f"[{SEV_STYLE[f.severity.value]}]{SEV_TR[f.severity.value]}[/] {escape(f.title)}: "
-                          f"{escape(f.description)}")
+            console.print(
+                f"[{SEV_STYLE[f.severity.value]}]{SEV_TR[f.severity.value]}[/] {escape(f.title)}: "
+                f"{escape(f.description)}"
+            )
     write_swarm_html(res, out)
     if not json_out:
         console.print(f"[green]Filo raporu:[/] {out}")
@@ -528,7 +557,9 @@ def ask(
 @ml_app.command("train")
 def ml_train(
     logs: list[Path] = typer.Argument(..., help="NORMAL uçuş logları (dosya/klasör)."),
-    out: Path | None = typer.Option(None, "--out", "-o", help="Model dosyası (varsayılan: kullanıcı veri klasörü)."),
+    out: Path | None = typer.Option(
+        None, "--out", "-o", help="Model dosyası (varsayılan: kullanıcı veri klasörü)."
+    ),
     model_type: str = typer.Option("iforest", "--model", help="iforest | ocsvm | autoencoder"),
 ) -> None:
     """Normal uçuşlardan anomali modeli eğitir."""
@@ -540,7 +571,9 @@ def ml_train(
         raise typer.Exit(1)
     with console.status(f"{len(files)} log ile {model_type} eğitiliyor..."):
         path, info_ = train_from_logs([str(f) for f in files], model_type=model_type, out=out)
-    console.print(f"[green]Model kaydedildi:[/] {path}  ({info_['n_windows']} pencere, {info_['n_features']} öznitelik)")
+    console.print(
+        f"[green]Model kaydedildi:[/] {path}  ({info_['n_windows']} pencere, {info_['n_features']} öznitelik)"
+    )
     if out is None:
         console.print(f"[dim]Varsayılan model konumu: {default_model_path(model_type)}[/]")
 
@@ -570,31 +603,36 @@ def ml_evaluate(
 
 # ---------------------------------------------------------------------- web / api
 @app.command()
-def web(port: int = typer.Option(8501, help="Port."), host: str = typer.Option("localhost", help="Adres.")) -> None:
+def web(
+    port: int = typer.Option(8501, help="Port."), host: str = typer.Option("localhost", help="Adres.")
+) -> None:
     """Web arayüzünü (Streamlit) başlatır."""
     import subprocess
 
     try:
         import streamlit  # noqa: F401
     except ImportError as exc:
-        err.print("[red]Streamlit kurulu değil:[/] pip install \"flight-log-analyzer[web]\"")
+        err.print('[red]Streamlit kurulu değil:[/] pip install "flight-log-analyzer[web]"')
         raise typer.Exit(1) from exc
     app_path = Path(__file__).parent / "web" / "streamlit_app.py"
     console.print(f"Web arayüzü: [bold]http://{host}:{port}[/]  (durdurmak için Ctrl+C)")
     subprocess.run(
         [sys.executable, "-m", "streamlit", "run", str(app_path), "--server.port", str(port),
-         "--server.address", host, "--browser.gatherUsageStats", "false"],
+         "--server.address", host, "--browser.gatherUsageStats", "false", "--client.toolbarMode", "minimal",
+         "--server.maxUploadSize", "1024"],
         check=False,
     )  # fmt: skip
 
 
 @app.command()
-def api(port: int = typer.Option(8000, help="Port."), host: str = typer.Option("127.0.0.1", help="Adres.")) -> None:
+def api(
+    port: int = typer.Option(8000, help="Port."), host: str = typer.Option("127.0.0.1", help="Adres.")
+) -> None:
     """REST API sunucusunu (FastAPI) başlatır. Belgeler: /docs"""
     try:
         import uvicorn
     except ImportError as exc:
-        err.print("[red]FastAPI/uvicorn kurulu değil:[/] pip install \"flight-log-analyzer[api]\"")
+        err.print('[red]FastAPI/uvicorn kurulu değil:[/] pip install "flight-log-analyzer[api]"')
         raise typer.Exit(1) from exc
     console.print(f"API: [bold]http://{host}:{port}/docs[/]")
     uvicorn.run("fla.web.api.app:app", host=host, port=port)

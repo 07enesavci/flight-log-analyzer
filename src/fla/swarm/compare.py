@@ -53,7 +53,7 @@ class SwarmResult:
 
     @property
     def fleet_score(self) -> int:
-        return int(round(float(np.mean([r.score for r in self.results])))) if self.results else 0
+        return round(float(np.mean([r.score for r in self.results]))) if self.results else 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -90,8 +90,8 @@ def analyze_swarm(
     cfg: dict[str, Any] | None = None,
 ) -> SwarmResult:
     from fla.config import load_config
-    from fla.pipeline import analyze_flight
     from fla.parsers import load_log
+    from fla.pipeline import analyze_flight
 
     cfg = cfg or load_config()
     scfg = cfg.get("swarm", {})

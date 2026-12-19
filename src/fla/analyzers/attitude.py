@@ -25,7 +25,7 @@ class AttitudeAnalyzer(BaseAnalyzer):
     required = ["attitude"]
     order = 60
 
-    def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:  # noqa: C901
+    def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:
         c = self.section(cfg, "attitude")
         att = airborne_part(log.attitude, log, cfg, fallback_all=False)
         if att is None or len(att) < 20:
@@ -54,7 +54,11 @@ class AttitudeAnalyzer(BaseAnalyzer):
                         "PX4: MC_ROLLRATE_P/D, MC_PITCHRATE_P/D), ardından AutoTune (ArduPilot) veya PX4 "
                         "otomatik ayarlama ile yeniden ayarlayın. Gevşek kol/motor montajı da salınıma yol açar."
                     ),
-                    metrics={"osc_freq_hz": pk["freq"], "osc_ratio": pk["ratio"], "osc_amp_deg": pk["amp_deg"]},
+                    metrics={
+                        "osc_freq_hz": pk["freq"],
+                        "osc_ratio": pk["ratio"],
+                        "osc_amp_deg": pk["amp_deg"],
+                    },
                     plot_hint=["attitude", "attitude_error"],
                 )
             )
@@ -136,8 +140,10 @@ class AttitudeAnalyzer(BaseAnalyzer):
                 with np.errstate(divide="ignore", invalid="ignore"):
                     rates.append(np.where(dt > 0, d / dt, 0.0))
             rate = np.nanmax(np.vstack(rates), axis=0)
-            angle_max = (log.params.get("ANGLE_MAX", 3000.0) / 100.0) if not px4 else log.params.get(
-                "MPC_TILTMAX_AIR", 45.0
+            angle_max = (
+                (log.params.get("ANGLE_MAX", 3000.0) / 100.0)
+                if not px4
+                else log.params.get("MPC_TILTMAX_AIR", 45.0)
             )
             limit = max(60.0, 2.0 * float(angle_max))
             tilt = np.maximum(np.abs(att["roll"].to_numpy()), np.abs(att["pitch"].to_numpy()))
@@ -158,7 +164,10 @@ class AttitudeAnalyzer(BaseAnalyzer):
                         "motorları fiziksel olarak kontrol edin.",
                         t_start=float(t[i + 1]) - 10.0,
                         t_end=float(t[i + 1]) + 1.0,
-                        metrics={"max_tilt_deg": float(np.nanmax(tilt)), "max_rate_dps": float(np.nanmax(rate))},
+                        metrics={
+                            "max_tilt_deg": float(np.nanmax(tilt)),
+                            "max_rate_dps": float(np.nanmax(rate)),
+                        },
                         plot_hint=["attitude", "motors"],
                     )
                 )
@@ -170,7 +179,10 @@ class AttitudeAnalyzer(BaseAnalyzer):
         if len(t) < 3:
             return None
         dt = np.diff(t)
-        d = np.maximum(np.abs(np.diff(att["roll"].to_numpy(dtype=float))), np.abs(np.diff(att["pitch"].to_numpy(dtype=float))))
+        d = np.maximum(
+            np.abs(np.diff(att["roll"].to_numpy(dtype=float))),
+            np.abs(np.diff(att["pitch"].to_numpy(dtype=float))),
+        )
         with np.errstate(divide="ignore", invalid="ignore"):
             rate = np.where(dt > 0, d / dt, 0.0)
         tilt = np.maximum(np.abs(att["roll"].to_numpy()), np.abs(att["pitch"].to_numpy()))[1:]
@@ -192,8 +204,10 @@ class AttitudeAnalyzer(BaseAnalyzer):
                 pk = dominant_peak(np.degrees(imu[col].to_numpy(dtype=float)), fs, fmin, fmax)
                 if pk:
                     pk["amp_deg"] = pk["amplitude"] / (2 * np.pi * pk["freq"])
-                    if pk["ratio"] > min_ratio and pk["amp_deg"] > min_amp and (
-                        best is None or pk["amp_deg"] > best[1]["amp_deg"]
+                    if (
+                        pk["ratio"] > min_ratio
+                        and pk["amp_deg"] > min_amp
+                        and (best is None or pk["amp_deg"] > best[1]["amp_deg"])
                     ):
                         best = (axis, pk, "Gyro (IMU)")
             if best:
@@ -206,8 +220,10 @@ class AttitudeAnalyzer(BaseAnalyzer):
                 pk = dominant_peak(x, fs, fmin, min(fmax, fs / 2))
                 if pk:
                     pk["amp_deg"] = pk["amplitude"]
-                    if pk["ratio"] > min_ratio and pk["amp_deg"] > min_amp and (
-                        best is None or pk["amp_deg"] > best[1]["amp_deg"]
+                    if (
+                        pk["ratio"] > min_ratio
+                        and pk["amp_deg"] > min_amp
+                        and (best is None or pk["amp_deg"] > best[1]["amp_deg"])
                     ):
                         best = (axis, pk, "Tutum hatası")
         return best

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import asdict, dataclass, field
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any
 
 import numpy as np
@@ -32,7 +32,7 @@ TABLE_FIELDS: tuple[str, ...] = (
 )
 
 
-class Severity(str, Enum):
+class Severity(StrEnum):
     """Bulgu önem seviyesi."""
 
     INFO = "info"
@@ -104,9 +104,7 @@ class FlightLog:
 
     def armed_intervals(self) -> list[tuple[float, float]]:
         """Arm'lı zaman aralıkları. Olay yoksa tüm log arm'lı kabul edilir."""
-        arms = sorted(
-            (e for e in self.events if e.get("type") in ("arm", "disarm")), key=lambda e: e["t"]
-        )
+        arms = sorted((e for e in self.events if e.get("type") in ("arm", "disarm")), key=lambda e: e["t"])
         if not arms:
             return [(0.0, self.duration_s)] if self.duration_s > 0 else []
         intervals: list[tuple[float, float]] = []

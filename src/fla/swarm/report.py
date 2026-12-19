@@ -39,7 +39,9 @@ def _alt_plot(res: SwarmResult) -> go.Figure | None:
     fig = go.Figure()
     for i, tr in enumerate(res.tracks):
         if np.isfinite(tr.alt).any():
-            fig.add_trace(go.Scattergl(x=tr.t, y=tr.alt, name=tr.name, line={"color": COLORS[i % len(COLORS)]}))
+            fig.add_trace(
+                go.Scattergl(x=tr.t, y=tr.alt, name=tr.name, line={"color": COLORS[i % len(COLORS)]})
+            )
     if not fig.data:
         return None
     fig.update_layout(title="İrtifa (ortak referans)", xaxis_title="ortak zaman (s)", yaxis_title="m", height=320,
@@ -57,27 +59,37 @@ def render_swarm_html(res: SwarmResult, offline: bool = True) -> str:
     fmap = swarm_map([r.log for r in res.results], res.names, res.violations)
     md = res.min_distance
     methods = {tr.method for tr in res.tracks}
-    sync_text = "GPS zamanı" if methods == {"gps"} else ("arm anı (yaklaşık)" if "none" not in methods else "yok")
-    return _env().get_template("swarm.html.j2").render(
-        plotly_js=plotly_js(offline),
-        n=len(res.names),
-        sync_text=sync_text,
-        generated=dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
-        version=__version__,
-        fleet_score=res.fleet_score,
-        fleet_color=score_color(res.fleet_score),
-        weakest=res.weakest,
-        min_distance=f"{md:.1f} m" if md is not None else "-",
-        min_pair=res.min_pair,
-        min_bad=md is not None and md < res.min_sep,
-        min_sep=res.min_sep,
-        violations=res.violations,
-        findings=[f.to_dict() for f in res.findings],
-        sev_tr=SEV_TR,
-        vehicles=vehicles,
-        dist_plot=dist.to_html(full_html=False, include_plotlyjs=False, config=PLOTLY_CONFIG) if dist else "",
-        alt_plot=alt.to_html(full_html=False, include_plotlyjs=False, config=PLOTLY_CONFIG) if alt else "",
-        map_html=map_html(fmap) if fmap is not None else "",
+    sync_text = (
+        "GPS zamanı" if methods == {"gps"} else ("arm anı (yaklaşık)" if "none" not in methods else "yok")
+    )
+    return (
+        _env()
+        .get_template("swarm.html.j2")
+        .render(
+            plotly_js=plotly_js(offline),
+            n=len(res.names),
+            sync_text=sync_text,
+            generated=dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+            version=__version__,
+            fleet_score=res.fleet_score,
+            fleet_color=score_color(res.fleet_score),
+            weakest=res.weakest,
+            min_distance=f"{md:.1f} m" if md is not None else "-",
+            min_pair=res.min_pair,
+            min_bad=md is not None and md < res.min_sep,
+            min_sep=res.min_sep,
+            violations=res.violations,
+            findings=[f.to_dict() for f in res.findings],
+            sev_tr=SEV_TR,
+            vehicles=vehicles,
+            dist_plot=dist.to_html(full_html=False, include_plotlyjs=False, config=PLOTLY_CONFIG)
+            if dist
+            else "",
+            alt_plot=alt.to_html(full_html=False, include_plotlyjs=False, config=PLOTLY_CONFIG)
+            if alt
+            else "",
+            map_html=map_html(fmap) if fmap is not None else "",
+        )
     )
 
 

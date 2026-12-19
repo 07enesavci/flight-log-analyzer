@@ -112,5 +112,5 @@ def evaluate(n_seeds: int = 3, model_types: tuple[str, ...] = ("iforest", "autoe
     }
     for m in methods:
         out[m]["event_recall"] = out[m]["detected_events"] / n_events if n_events else 0.0
-    return {"methods": out, "n_events": n_events, "n_windows": int(len(y_all)), "per_scenario": per_scenario,
+    return {"methods": out, "n_events": n_events, "n_windows": len(y_all), "per_scenario": per_scenario,
             "seeds": n_seeds}  # fmt: skip

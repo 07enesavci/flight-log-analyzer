@@ -120,13 +120,17 @@ def airborne_intervals(log: FlightLog, cfg: dict[str, Any] | None = None) -> lis
         if thr is None or len(thr) < 5:
             return armed
         t = thr.index.to_numpy(dtype=float)
-        mask = (thr.rolling(5, center=True, min_periods=1).median().to_numpy() > thr_thr) & in_intervals(t, armed)
+        mask = (thr.rolling(5, center=True, min_periods=1).median().to_numpy() > thr_thr) & in_intervals(
+            t, armed
+        )
         iv = runs(mask, t, 0.0)
     iv = merge_intervals(iv, gap=2.0)
     return [(a, b) for a, b in iv if b - a >= min_s]
 
 
-def airborne_mask(log: FlightLog, index: pd.Index | np.ndarray, cfg: dict[str, Any] | None = None) -> np.ndarray:
+def airborne_mask(
+    log: FlightLog, index: pd.Index | np.ndarray, cfg: dict[str, Any] | None = None
+) -> np.ndarray:
     return in_intervals(np.asarray(index, dtype=float), airborne_intervals(log, cfg))
 
 
@@ -154,7 +158,11 @@ def hover_mask(log: FlightLog, index: pd.Index, cfg: dict[str, Any]) -> np.ndarr
         tt = a.index.to_numpy(dtype=float)
         dt = np.gradient(tt)
         dt[dt <= 0] = np.nan
-        vz = pd.Series(np.gradient(a.to_numpy()) / dt, index=a.index).rolling(9, center=True, min_periods=1).mean()
+        vz = (
+            pd.Series(np.gradient(a.to_numpy()) / dt, index=a.index)
+            .rolling(9, center=True, min_periods=1)
+            .mean()
+        )
         vz_i = np.interp(t, tt, np.nan_to_num(vz.to_numpy()))
         m &= np.abs(vz_i) < max_climb
     if log.gps is not None and "speed" in log.gps and log.gps["speed"].notna().sum() > 5:

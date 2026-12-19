@@ -6,22 +6,21 @@ Türkçe karakterler için matplotlib ile birlikte gelen DejaVu Sans fontu kulla
 from __future__ import annotations
 
 import io
-import os
 from pathlib import Path
 from typing import Any
 
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-from fpdf import FPDF  # noqa: E402
+import matplotlib.pyplot as plt
+import numpy as np
+from fpdf import FPDF
 
-from fla import __version__  # noqa: E402
-from fla.analyzers.util import altitude_series, fmt_time  # noqa: E402
-from fla.config import load_config  # noqa: E402
-from fla.models import AnalysisResult, Finding, Severity  # noqa: E402
-from fla.narrative import build_narrative  # noqa: E402
+from fla import __version__
+from fla.analyzers.util import altitude_series, fmt_time
+from fla.config import load_config
+from fla.models import AnalysisResult, Finding, Severity
+from fla.narrative import build_narrative
 
 SEV_RGB = {"info": (47, 126, 216), "warning": (230, 167, 0), "critical": (214, 39, 40)}
 
@@ -167,10 +166,12 @@ def _charts(result: AnalysisResult, cfg: dict[str, Any]) -> list[tuple[str, io.B
     return out
 
 
-def render_pdf(result: AnalysisResult, cfg: dict[str, Any] | None = None, llm_summary: str | None = None) -> bytes:
+def render_pdf(
+    result: AnalysisResult, cfg: dict[str, Any] | None = None, llm_summary: str | None = None
+) -> bytes:
     cfg = cfg or load_config()
     log = result.log
-    name = os.path.basename(log.source_path)
+    name = Path(log.source_path).name
     pdf = _PDF(f"Uçuş Analiz Raporu — {name}")
     pdf.add_page()
 

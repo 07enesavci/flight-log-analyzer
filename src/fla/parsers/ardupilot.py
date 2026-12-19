@@ -92,10 +92,7 @@ class _Source:
             self._frames = _frames_via_pymavlink(path, NEEDED_TYPES)
 
     def get(self, name: str) -> pd.DataFrame | None:
-        if self._df is not None:
-            df = self._df.get(name)
-        else:
-            df = self._frames.get(name)
+        df = self._df.get(name) if self._df is not None else self._frames.get(name)
         if df is None or df.empty:
             return None
         return df
@@ -156,13 +153,15 @@ def _build(df: pd.DataFrame | None, mapping: dict[str, list[str]], t0: float) ->
 
 
 def _gps_to_utc(week: float, ms: float) -> pd.Timestamp:
-    return GPS_EPOCH + pd.Timedelta(weeks=float(week), milliseconds=float(ms)) - pd.Timedelta(
-        seconds=GPS_LEAP_SECONDS
+    return (
+        GPS_EPOCH
+        + pd.Timedelta(weeks=float(week), milliseconds=float(ms))
+        - pd.Timedelta(seconds=GPS_LEAP_SECONDS)
     )
 
 
 # ---------------------------------------------------------------------- ana fonksiyon
-def parse_ardupilot(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C901
+def parse_ardupilot(path: str | Path, keep_raw: bool = False) -> FlightLog:
     path = str(path)
     src = _Source(path)
 
@@ -238,7 +237,9 @@ def parse_ardupilot(path: str | Path, keep_raw: bool = False) -> FlightLog:  # n
     if vibe is not None:
         if "IMU" in vibe.columns:  # yeni format: örnek başına tek Clip
             prim = _select_instance(vibe, 0)
-            v = _build(prim, {"vibe_x": ["VibeX"], "vibe_y": ["VibeY"], "vibe_z": ["VibeZ"], "clip_0": ["Clip"]}, t0)
+            v = _build(
+                prim, {"vibe_x": ["VibeX"], "vibe_y": ["VibeY"], "vibe_z": ["VibeZ"], "clip_0": ["Clip"]}, t0
+            )
             if v is not None:
                 for inst in sorted(vibe["IMU"].unique()):
                     if int(inst) in (1, 2):
@@ -359,7 +360,9 @@ def parse_ardupilot(path: str | Path, keep_raw: bool = False) -> FlightLog:  # n
     flight.power = _build(src.get("POWR"), {"vcc": ["Vcc"], "vservo": ["VServo"], "flags": ["Flags"]}, t0)
     baro = src.get("BARO")
     if baro is not None:
-        flight.baro = _build(_select_instance(baro, 0), {"alt": ["Alt"], "press": ["Press"], "climb": ["CRt"]}, t0)
+        flight.baro = _build(
+            _select_instance(baro, 0), {"alt": ["Alt"], "press": ["Press"], "climb": ["CRt"]}, t0
+        )
     ctun = src.get("CTUN")
     if ctun is not None:
         c = _build(
@@ -439,7 +442,9 @@ def _events(src: _Source, t0: float, vehicle: str) -> list[dict[str, Any]]:
         for i in range(len(mode)):
             num = int(mode[num_col].iloc[i])
             rsn = int(mode["Rsn"].iloc[i]) if "Rsn" in mode.columns else None
-            rname, rtext = MODE_REASONS.get(rsn, (str(rsn), "bilinmiyor")) if rsn is not None else (None, None)
+            rname, rtext = (
+                MODE_REASONS.get(rsn, (str(rsn), "bilinmiyor")) if rsn is not None else (None, None)
+            )
             events.append(
                 {
                     "t": float(tm[i] - t0) if tm is not None else 0.0,

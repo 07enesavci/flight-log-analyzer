@@ -46,7 +46,7 @@ class BatteryAnalyzer(BaseAnalyzer):
     required = ["battery"]
     order = 20
 
-    def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:  # noqa: C901
+    def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:
         c = self.section(cfg, "battery")
         bat_all = log.battery
         assert bat_all is not None
@@ -65,7 +65,7 @@ class BatteryAnalyzer(BaseAnalyzer):
             for e in log.events
             if (e.get("subsys_name") == "FAILSAFE_BATT" and not e.get("resolved"))
             or e.get("reason") == 4
-            or "battery" in str(e.get("text", "")).lower() and e.get("type") == "failsafe"
+            or ("battery" in str(e.get("text", "")).lower() and e.get("type") == "failsafe")
         ]
         fs_text = ""
         if failsafes:
@@ -121,7 +121,7 @@ class BatteryAnalyzer(BaseAnalyzer):
         if has_current and cells and len(bat) > int(c.get("min_samples", 10)):
             cur = bat["current"].astype(float).to_numpy()
             v = volt.to_numpy()
-            win = max(1, int(round(float(c.get("sag_window_s", 1.0)) * max(1.0, _rate(bat)))))
+            win = max(1, round(float(c.get("sag_window_s", 1.0)) * max(1.0, _rate(bat))))
             dv = v[win:] - v[:-win]
             di = cur[win:] - cur[:-win]
             ok = np.isfinite(dv) & np.isfinite(di)
@@ -141,7 +141,11 @@ class BatteryAnalyzer(BaseAnalyzer):
                             f"≈{sag_cell:.2f} V düşüş. Yaşlı/hasarlı batarya veya yetersiz C değeri belirtisi.",
                             "Bataryanın iç direncini şarj cihazıyla ölçün; şişmiş veya yaşlı hücreleri değiştirin; "
                             "daha yüksek C değerli batarya ve kalın/kısa güç kabloları kullanın.",
-                            metrics={"r_pack_mohm": r_pack * 1000, "sag_v_per_cell": sag_cell, "i_max_a": i_max},
+                            metrics={
+                                "r_pack_mohm": r_pack * 1000,
+                                "sag_v_per_cell": sag_cell,
+                                "i_max_a": i_max,
+                            },
                             plot_hint=["battery"],
                         )
                     )
@@ -163,7 +167,11 @@ class BatteryAnalyzer(BaseAnalyzer):
                     usable = 0.8 * capacity
                     remaining = max(0.0, usable - used)
                     metrics.update(
-                        {"capacity_mah": capacity, "remaining_min": remaining / rate, "endurance_min": usable / rate}
+                        {
+                            "capacity_mah": capacity,
+                            "remaining_min": remaining / rate,
+                            "endurance_min": usable / rate,
+                        }
                     )
                     desc += (
                         f" Kapasite {capacity:.0f} mAh (%80 kullanılabilir varsayımıyla) toplam uçuş süresi "

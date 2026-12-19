@@ -111,7 +111,12 @@ class PowerAnalyzer(BaseAnalyzer):
                         plot_hint=["power"],
                     )
                 )
-            if (flags & 4).any() and air is not None and "flags" in air and (air["flags"].fillna(0).astype(int) & 4).any():
+            if (
+                (flags & 4).any()
+                and air is not None
+                and "flags" in air
+                and (air["flags"].fillna(0).astype(int) & 4).any()
+            ):
                 out.append(
                     self.finding(
                         "PWR_USB_IN_FLIGHT",

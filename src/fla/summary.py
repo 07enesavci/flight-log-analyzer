@@ -79,7 +79,11 @@ def flight_summary(log: FlightLog, cfg: dict[str, Any] | None = None) -> dict[st
                 s["distance_m"] = round(float(d.sum()), 1)
                 home = gv.iloc[0]
                 s["max_dist_from_home_m"] = round(
-                    float(np.nanmax(haversine_m(home["lat"], home["lon"], ga["lat"].to_numpy(), ga["lon"].to_numpy()))),
+                    float(
+                        np.nanmax(
+                            haversine_m(home["lat"], home["lon"], ga["lat"].to_numpy(), ga["lon"].to_numpy())
+                        )
+                    ),
                     1,
                 )
                 s["home"] = {"lat": float(home["lat"]), "lon": float(home["lon"])}

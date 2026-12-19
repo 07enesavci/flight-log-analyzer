@@ -84,11 +84,11 @@ def key_metrics(result: AnalysisResult) -> dict[str, float | None]:
             out["nsats"] = _num(g["nsats"].median())
         if "hdop" in g:
             out["hdop"] = _num(g["hdop"].median())
-    e = airborne_part(lg.ekf, lg)
-    if e is not None:
-        cols = [c for c in ("vel_ratio", "pos_ratio", "hgt_ratio", "mag_ratio") if c in e]
+    ekf = airborne_part(lg.ekf, lg)
+    if ekf is not None:
+        cols = [c for c in ("vel_ratio", "pos_ratio", "hgt_ratio", "mag_ratio") if c in ekf]
         if cols:
-            out["ekf_p95"] = _num(np.nanpercentile(e[cols].to_numpy(dtype=float), 95))
+            out["ekf_p95"] = _num(np.nanpercentile(ekf[cols].to_numpy(dtype=float), 95))
     p = airborne_part(lg.power, lg)
     if p is not None and "vcc" in p:
         out["vcc_std"] = _num(p["vcc"].std())

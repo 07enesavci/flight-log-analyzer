@@ -1,4 +1,4 @@
-﻿"""Log okuyucular: format tespiti ve doğru ayrıştırıcıyı seçme."""
+"""Log okuyucular: format tespiti ve doğru ayrıştırıcıyı seçme."""
 
 from __future__ import annotations
 

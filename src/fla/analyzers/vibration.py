@@ -70,7 +70,11 @@ class VibrationAnalyzer(BaseAnalyzer):
                     REC_VIB,
                     t_start=iv[0][0] if iv else None,
                     t_end=iv[-1][1] if iv else None,
-                    metrics={f"mean_vibe_{ax}": st["mean"], f"p95_vibe_{ax}": st["p95"], f"max_vibe_{ax}": st["max"]},
+                    metrics={
+                        f"mean_vibe_{ax}": st["mean"],
+                        f"p95_vibe_{ax}": st["p95"],
+                        f"max_vibe_{ax}": st["max"],
+                    },
                     plot_hint=["vibration"],
                 )
             )

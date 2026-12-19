@@ -179,7 +179,9 @@ def write_ulg(sim: SimFlight, path: str, truncate_bytes: int | None = None) -> s
     w.add_format("battery_status", [("uint64_t", "timestamp"), ("float", "voltage_v"), ("float", "current_a"),
                                     ("float", "discharged_mah"), ("float", "remaining"), ("float", "temperature"),
                                     ("uint8_t", "cell_count")])  # fmt: skip
-    w.add_format("actuator_outputs", [("uint64_t", "timestamp"), ("uint32_t", "noutputs"), ("float[16]", "output")])
+    w.add_format(
+        "actuator_outputs", [("uint64_t", "timestamp"), ("uint32_t", "noutputs"), ("float[16]", "output")]
+    )
     w.add_format("sensor_combined", [("uint64_t", "timestamp"), ("float[3]", "gyro_rad"),
                                      ("float[3]", "accelerometer_m_s2")])  # fmt: skip
     w.add_format("vehicle_magnetometer", [("uint64_t", "timestamp"), ("float[3]", "magnetometer_ga")])
@@ -226,7 +228,9 @@ def write_ulg(sim: SimFlight, path: str, truncate_bytes: int | None = None) -> s
     i10 = _decimate(sim, 10)
     t10 = us(sim.t[i10])
     n10 = len(i10)
-    w.add_data("vehicle_attitude", {"timestamp": t10, "q": _quat(d["roll"][i10], d["pitch"][i10], d["yaw"][i10])})
+    w.add_data(
+        "vehicle_attitude", {"timestamp": t10, "q": _quat(d["roll"][i10], d["pitch"][i10], d["yaw"][i10])}
+    )
     w.add_data("vehicle_attitude_setpoint", {
         "timestamp": t10, "q_d": _quat(d["roll_des"][i10], d["pitch_des"][i10], d["yaw_des"][i10]),
         "thrust_body": np.column_stack([np.zeros(n10), np.zeros(n10), -d["thr"][i10]]),
@@ -269,7 +273,9 @@ def write_ulg(sim: SimFlight, path: str, truncate_bytes: int | None = None) -> s
         if e["Rsn"] in (3, 4, 5, 6, 7):
             fs_flag |= (sim.t[i10] >= e["t"]) & (sim.t[i10] < e["t"] + 5)
     arming = np.where(d["armed"][i10] > 0.5, 2, 1)
-    w.add_data("vehicle_status", {"timestamp": t10, "arming_state": arming, "nav_state": nav, "failsafe": fs_flag})
+    w.add_data(
+        "vehicle_status", {"timestamp": t10, "arming_state": arming, "nav_state": nav, "failsafe": fs_flag}
+    )
 
     i5 = _decimate(sim, 5)
     t5 = sim.t[i5]

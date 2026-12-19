@@ -39,7 +39,14 @@ COPTER_MODES = {
     "SMART_RTL": 21,
 }
 # RC5 (mod anahtarı) PWM değerleri
-MODE_SWITCH_PWM = {"STABILIZE": 1165, "ALT_HOLD": 1295, "LOITER": 1425, "AUTO": 1555, "RTL": 1685, "LAND": 1815}
+MODE_SWITCH_PWM = {
+    "STABILIZE": 1165,
+    "ALT_HOLD": 1295,
+    "LOITER": 1425,
+    "AUTO": 1555,
+    "RTL": 1685,
+    "LAND": 1815,
+}
 
 # Quad-X motor karıştırma (ArduPilot sırası): (roll, pitch, yaw) faktörleri
 QUAD_X_MIX = np.array(
@@ -167,7 +174,7 @@ def simulate(cfg: SimConfig) -> SimFlight:
     return sim
 
 
-def _simulate(cfg: SimConfig, land_at: float | None) -> SimFlight:  # noqa: C901 - tek geçişli simülasyon
+def _simulate(cfg: SimConfig, land_at: float | None) -> SimFlight:
     rng = np.random.default_rng(cfg.seed)
     fs = cfg.fs
     climb_rate, land_rate = 1.5, 0.8
@@ -459,8 +466,6 @@ def _simulate(cfg: SimConfig, land_at: float | None) -> SimFlight:  # noqa: C901
 
     lat = cfg.home_lat + np.degrees(gps_n / EARTH_R)
     lon = cfg.home_lon + np.degrees(gps_e / (EARTH_R * math.cos(math.radians(cfg.home_lat))))
-    gvn = np.gradient(gps_n, 1.0 / fs)
-    gve = np.gradient(gps_e, 1.0 / fs)
     # GPS hızı Doppler ölçümüdür: konum sıçramalarından etkilenmez (gerçek hız + gürültü)
     dop_n = vn + rng.normal(0, 0.05, n)
     dop_e = ve + rng.normal(0, 0.05, n)
@@ -509,9 +514,9 @@ def _simulate(cfg: SimConfig, land_at: float | None) -> SimFlight:  # noqa: C901
     if crash is not None:
         tc = crash.t_start
         m = t >= tc
-        k = np.clip((t - tc) / 0.6, 0, 1)
-        roll = np.where(m, roll + k * 95.0, roll)
-        pitch = np.where(m, pitch - k * 40.0, pitch)
+        kc = np.clip((t - tc) / 0.6, 0, 1)
+        roll = np.where(m, roll + kc * 95.0, roll)
+        pitch = np.where(m, pitch - kc * 40.0, pitch)
         up = np.where(m, np.maximum(up - (t - tc) * 8.0, 0.0), up)
         events += [
             {"t": tc + 1.0, "kind": "ERR", "Subsys": 12, "ECode": 1},
@@ -654,9 +659,7 @@ def _simulate(cfg: SimConfig, land_at: float | None) -> SimFlight:  # noqa: C901
     # eksenlerde yalnızca sürüklenme (drag) kadar küçük bir bileşen görülür
     acc_x = -0.05 * f_fwd + rng.normal(0, 0.15, len(imu_t))
     acc_y = -0.05 * f_right + rng.normal(0, 0.15, len(imu_t))
-    acc_z = -(G + az_u) / np.maximum(np.cos(roll_i) * np.cos(pitch_i), 0.3) + rng.normal(
-        0, 0.2, len(imu_t)
-    )
+    acc_z = -(G + az_u) / np.maximum(np.cos(roll_i) * np.cos(pitch_i), 0.3) + rng.normal(0, 0.2, len(imu_t))
     on_ground_i = air_i < 0.5
     acc_z = np.where(on_ground_i, -G + rng.normal(0, 0.05, len(imu_t)), acc_z)
     vib_f = float(fvib.params.get("freq_hz", 62.0)) if fvib is not None else 62.0
@@ -784,7 +787,9 @@ def write_bin(sim: SimFlight, path: str, truncate_bytes: int | None = None) -> s
         tu = int(us(e["t"]))
         k = e["kind"]
         if k == "MODE":
-            w.add_record("MODE", TimeUS=tu, Mode=COPTER_MODES[e["mode"]], ModeNum=COPTER_MODES[e["mode"]], Rsn=e["Rsn"])
+            w.add_record(
+                "MODE", TimeUS=tu, Mode=COPTER_MODES[e["mode"]], ModeNum=COPTER_MODES[e["mode"]], Rsn=e["Rsn"]
+            )
         elif k == "ERR":
             w.add_record("ERR", TimeUS=tu, Subsys=e["Subsys"], ECode=e["ECode"])
         elif k == "EV":
@@ -878,12 +883,12 @@ def write_bin(sim: SimFlight, path: str, truncate_bytes: int | None = None) -> s
     gwk = cfg.gps_week + gms_total // (7 * 86400 * 1000)
     gms = gms_total % (7 * 86400 * 1000)
     fix = d["fix"][i5]
-    lat = np.where(fix >= 3, d["lat"][i5], 0.0)
-    lon = np.where(fix >= 3, d["lon"][i5], 0.0)
+    glat = np.where(fix >= 3, d["lat"][i5], 0.0)
+    glon = np.where(fix >= 3, d["lon"][i5], 0.0)
     w.add_records(
         "GPS",
         {"TimeUS": us(t5), "I": 0, "Status": fix, "GMS": gms, "GWk": gwk, "NSats": d["nsats"][i5],
-         "HDop": d["hdop"][i5], "Lat": lat, "Lng": lon, "Alt": d["gps_alt"][i5], "Spd": d["gps_speed"][i5],
+         "HDop": d["hdop"][i5], "Lat": glat, "Lng": glon, "Alt": d["gps_alt"][i5], "Spd": d["gps_speed"][i5],
          "GCrs": d["gps_course"][i5], "VZ": d["gps_vz"][i5], "Yaw": 0.0},
     )  # fmt: skip
 

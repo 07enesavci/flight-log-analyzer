@@ -35,7 +35,7 @@ class MotorAnalyzer(BaseAnalyzer):
     required = ["motors"]
     order = 30
 
-    def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:  # noqa: C901
+    def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:
         c = self.section(cfg, "motors")
         motors = log.motors
         assert motors is not None
@@ -45,7 +45,6 @@ class MotorAnalyzer(BaseAnalyzer):
         if air is None or len(air) < 10:
             return []
         out: list[Finding] = []
-        cols = list(norm.columns)
 
         # ---------------------------------------------------------------- hover dengesizliği
         hm = hover_mask(log, norm.index, cfg)
@@ -176,7 +175,9 @@ class MotorAnalyzer(BaseAnalyzer):
     ) -> Finding:
         if both_high:
             spin = "saat yönünün tersine (CCW)" if layout[both_high[0]][2] == 1 else "saat yönünde (CW)"
-            detail = f"çapraz motorlar M{both_high[0]} ve M{both_high[1]} ({spin} dönen grup) daha fazla çalışıyor"
+            detail = (
+                f"çapraz motorlar M{both_high[0]} ve M{both_high[1]} ({spin} dönen grup) daha fazla çalışıyor"
+            )
         else:
             spin = "CCW" if (group_diff or 0) > 0 else "CW"
             detail = f"{spin} grubu ortalamadan %{abs(group_diff or 0) * 100:.0f} fazla çalışıyor"

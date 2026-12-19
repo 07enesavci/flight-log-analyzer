@@ -85,7 +85,7 @@ def _field(d: dict[str, np.ndarray], *names: str) -> np.ndarray | None:
     return None
 
 
-def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C901
+def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:
     try:
         from pyulog import ULog
     except ImportError as exc:  # pragma: no cover
@@ -96,6 +96,8 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C
     except Exception as exc:
         raise PX4ParseError(f"ULog dosyası okunamadı: {exc}") from exc
     tp = _Topics(ulog)
+    if not tp.by_name:
+        raise PX4ParseError("ULog dosyasında hiç veri yok (dosya boş veya bozuk).")
     t0 = int(ulog.start_timestamp)
     info = ulog.msg_info_dict
     params: dict[str, float] = {k: float(v) for k, v in ulog.initial_parameters.items()}
@@ -129,15 +131,22 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C
             if "q_d[0]" in sp:
                 dr, dp, dy = _q_to_euler(sp["q_d[0]"], sp["q_d[1]"], sp["q_d[2]"], sp["q_d[3]"])
             else:
-                dr = np.degrees(_field(sp, "roll_body") if "roll_body" in sp else np.zeros(len(sp["timestamp"])))
-                dp = np.degrees(_field(sp, "pitch_body") if "pitch_body" in sp else np.zeros(len(sp["timestamp"])))
-                dy = np.degrees(_field(sp, "yaw_body") if "yaw_body" in sp else np.zeros(len(sp["timestamp"]))) % 360
+                dr = np.degrees(
+                    _field(sp, "roll_body") if "roll_body" in sp else np.zeros(len(sp["timestamp"]))
+                )
+                dp = np.degrees(
+                    _field(sp, "pitch_body") if "pitch_body" in sp else np.zeros(len(sp["timestamp"]))
+                )
+                dy = (
+                    np.degrees(_field(sp, "yaw_body") if "yaw_body" in sp else np.zeros(len(sp["timestamp"])))
+                    % 360
+                )
             s = _frame(sp, t0, {"des_roll": dr, "des_pitch": dp, "des_yaw": dy})
             a = pd.merge_asof(a, s, left_index=True, right_index=True, direction="nearest", tolerance=0.2)
         flight.attitude = a
 
     # ---------------------------------------------------------------- GPS
-    gname, g = tp.get("vehicle_gps_position", "sensor_gps")
+    _, g = tp.get("vehicle_gps_position", "sensor_gps")
     if g is not None:
         if "latitude_deg" in g:
             lat, lon = g["latitude_deg"], g["longitude_deg"]
@@ -173,14 +182,16 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C
             "consumed_mah": _field(b, "discharged_mah"), "remaining": _field(b, "remaining"),
             "temp": _field(b, "temperature"),
         })  # fmt: skip
-        flight.battery = flight.battery[flight.battery["voltage"] > 0.5] if "voltage" in flight.battery else None
+        flight.battery = (
+            flight.battery[flight.battery["voltage"] > 0.5] if "voltage" in flight.battery else None
+        )
 
     # ---------------------------------------------------------------- motorlar
     _, ao = tp.get("actuator_outputs")
     if ao is not None:
         n_out = int(np.max(ao["noutputs"])) if "noutputs" in ao else 8
         n_mot = int(params.get("CA_ROTOR_COUNT", 0) or 0) or None
-        cols = {}
+        cols: dict[str, Any] = {}
         for k in range(min(n_out, 16)):
             key = f"output[{k}]"
             if key not in ao:
@@ -218,10 +229,18 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C
             vib = vib.iloc[::step]
             _, ist = tp.get("vehicle_imu_status")
             if ist is not None:
-                clip = {f"clip_{k}": ist[f"accel_clipping[{k}]"] for k in range(3) if f"accel_clipping[{k}]" in ist}
+                clip = {
+                    f"clip_{k}": ist[f"accel_clipping[{k}]"]
+                    for k in range(3)
+                    if f"accel_clipping[{k}]" in ist
+                }
                 if clip:
                     # PX4 sayaçları dönemsel olabilir: kümülatif hale getir
-                    cdf = _frame(ist, t0, {k: np.cumsum(np.maximum(np.diff(v, prepend=v[0]), 0)) for k, v in clip.items()})
+                    cdf = _frame(
+                        ist,
+                        t0,
+                        {k: np.cumsum(np.maximum(np.diff(v, prepend=v[0]), 0)) for k, v in clip.items()},
+                    )
                     vib = pd.merge_asof(vib, cdf, left_index=True, right_index=True, direction="backward")
             flight.vibration = vib
 
@@ -233,9 +252,9 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C
             continue
         if "magnetometer_ga[0]" in m:
             x, y, z = m["magnetometer_ga[0]"], m["magnetometer_ga[1]"], m["magnetometer_ga[2]"]
+        elif {"x", "y", "z"} <= set(m):
+            x, y, z = m["x"], m["y"], m["z"]
         else:
-            x, y, z = m.get("x"), m.get("y"), m.get("z")
-        if x is None:
             continue
         mags.append(_frame(m, t0, {"mag_x": x * 1000.0, "mag_y": y * 1000.0, "mag_z": z * 1000.0}))
     if mags:
@@ -258,7 +277,9 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C
         flight.baro = _frame(ad, t0, {"alt": ad["baro_alt_meter"]})
     _, rc = tp.get("input_rc")
     if rc is not None:
-        flight.rcin = _frame(rc, t0, {f"c{k + 1}": rc[f"values[{k}]"] for k in range(18) if f"values[{k}]" in rc})
+        flight.rcin = _frame(
+            rc, t0, {f"c{k + 1}": rc[f"values[{k}]"] for k in range(18) if f"values[{k}]" in rc}
+        )
     _, lp = tp.get("vehicle_local_position")
     if lp is not None and "z" in lp:
         z0 = float(lp["z"][0])
@@ -267,7 +288,9 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C
         _, sp = tp.get("vehicle_attitude_setpoint")
         if sp is not None and "thrust_body[2]" in sp:
             thr = _frame(sp, t0, {"thr_out": -sp["thrust_body[2]"]})
-            ctun = pd.merge_asof(ctun, thr, left_index=True, right_index=True, direction="nearest", tolerance=0.3)
+            ctun = pd.merge_asof(
+                ctun, thr, left_index=True, right_index=True, direction="nearest", tolerance=0.3
+            )
         flight.ctun = ctun
 
     # ---------------------------------------------------------------- olaylar
@@ -281,7 +304,7 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C
         for i in range(len(t)):
             if arming is not None:
                 armed = int(arming[i]) == 2
-                if prev_arm is not None and armed != prev_arm or (prev_arm is None and armed):
+                if (prev_arm is not None and armed != prev_arm) or (prev_arm is None and armed):
                     events.append({"t": float(t[i]), "type": "arm" if armed else "disarm",
                                    "text": "Motorlar arm edildi" if armed else "Motorlar disarm edildi"})  # fmt: skip
                 prev_arm = armed
@@ -306,7 +329,9 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C
     for m in ulog.logged_messages:
         tm = (int(m.timestamp) - t0) / 1e6
         text = str(m.message)
-        level = int(m.log_level) if not isinstance(m.log_level, str) else int(m.log_level)
+        # ULog seviyeyi ASCII rakam olarak saklar ('0'..'7' = 48..55); bazı okuyucular sayıya çevirir
+        raw_level = ord(m.log_level) if isinstance(m.log_level, str) else int(m.log_level)
+        level = raw_level - 48 if raw_level >= 48 else raw_level
         messages.append({"t": tm, "text": text, "level": level})
         low = text.lower()
         if re.search(r"crash|free-?fall|flip detected", low):
@@ -322,12 +347,14 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C
     # aynı anda (±1 sn) iki failsafe kaydı → tekini tut
     dedup: list[dict[str, Any]] = []
     for e in events:
-        if e["type"] == "failsafe" and any(x["type"] == "failsafe" and abs(x["t"] - e["t"]) < 1.0 for x in dedup):
+        if e["type"] == "failsafe" and any(
+            d["type"] == "failsafe" and abs(d["t"] - e["t"]) < 1.0 for d in dedup
+        ):
             if e.get("subsys_name") == "FAILSAFE_BATT":
-                for x in dedup:
-                    if x["type"] == "failsafe" and abs(x["t"] - e["t"]) < 1.0:
-                        x["subsys_name"] = "FAILSAFE_BATT"
-                        x["text"] = e["text"]
+                for d in dedup:
+                    if d["type"] == "failsafe" and abs(d["t"] - e["t"]) < 1.0:
+                        d["subsys_name"] = "FAILSAFE_BATT"
+                        d["text"] = e["text"]
             continue
         dedup.append(e)
     flight.events = dedup
@@ -349,13 +376,13 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C
     _, mi = tp.get("mission")
     if mi is not None:
         t = (mi["timestamp"].astype(np.float64) - t0) / 1e6
-        prev_key = None
+        prev_key: tuple[int, ...] | None = None
         for i in range(len(t)):
-            key = tuple(int(mi[k][i]) for k in ("count", "dataman_id", "mission_update_counter") if k in mi)
-            if key != prev_key:
-                cmds.append({"t": float(t[i]), "source": "CMD", "num": -1, "total": key[0] if key else -1,
+            mkey = tuple(int(mi[k][i]) for k in ("count", "dataman_id", "mission_update_counter") if k in mi)
+            if mkey != prev_key:
+                cmds.append({"t": float(t[i]), "source": "CMD", "num": -1, "total": mkey[0] if mkey else -1,
                              "id": -1, "lat": float("nan"), "lon": float("nan"), "alt": float("nan")})  # fmt: skip
-                prev_key = key
+                prev_key = mkey
     flight.commands = cmds
 
     if keep_raw:
@@ -369,7 +396,9 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:  # noqa: C
         "engine": "pyulog",
         "bad_bytes": 0,
         "truncated": bool(getattr(ulog, "file_corruption", False)),
-        "message_counts": {f"{d.name}" + (f"[{d.multi_id}]" if d.multi_id else ""): len(d.data["timestamp"])
-                           for d in ulog.data_list},  # fmt: skip
+        "message_counts": {
+            f"{d.name}" + (f"[{d.multi_id}]" if d.multi_id else ""): len(d.data["timestamp"])
+            for d in ulog.data_list
+        },
     }
     return flight

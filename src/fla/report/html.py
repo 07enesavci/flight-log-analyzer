@@ -22,7 +22,9 @@ PLOTLY_CONFIG = {"displaylogo": False, "responsive": True, "scrollZoom": True,
 
 
 def _env() -> Environment:
-    env = Environment(loader=PackageLoader("fla.report", "templates"), autoescape=select_autoescape(["html", "j2"]))
+    env = Environment(
+        loader=PackageLoader("fla.report", "templates"), autoescape=select_autoescape(["html", "j2"])
+    )
     env.globals["fmt_time"] = fmt_time
     return env
 
@@ -65,7 +67,9 @@ def render_html(
     figs = all_figures(result, cfg)
     plots = []
     for key, fig in figs.items():
-        html = fig.to_html(full_html=False, include_plotlyjs=False, config=PLOTLY_CONFIG, div_id=f"plot-{key}")
+        html = fig.to_html(
+            full_html=False, include_plotlyjs=False, config=PLOTLY_CONFIG, div_id=f"plot-{key}"
+        )
         plots.append((key, PLOT_TITLES.get(key, key), html))
     fmap = None
     try:
@@ -78,7 +82,10 @@ def render_html(
         ("Dosya", Path(log.source_path).name),
         ("Format", meta.get("format", log.autopilot)),
         ("Okuyucu", meta.get("engine", "-")),
-        ("Okuma süresi", f"{meta.get('parse_s', 0):.2f} sn" + (" (önbellekten)" if meta.get("from_cache") else "")),
+        (
+            "Okuma süresi",
+            f"{meta.get('parse_s', 0):.2f} sn" + (" (önbellekten)" if meta.get("from_cache") else ""),
+        ),
         ("Bozuk bayt", meta.get("bad_bytes", 0)),
         ("Parametre sayısı", len(log.params)),
         ("Tablolar", ", ".join(log.available_tables())),
@@ -91,7 +98,9 @@ def render_html(
         vehicle=log.vehicle_type,
         firmware=log.firmware_version,
         board=log.board,
-        start_time=log.start_time_utc.strftime("%Y-%m-%d %H:%M UTC") if log.start_time_utc is not None else None,
+        start_time=log.start_time_utc.strftime("%Y-%m-%d %H:%M UTC")
+        if log.start_time_utc is not None
+        else None,
         score=result.score,
         score_color=result.score_color,
         score_label=result.score_label,

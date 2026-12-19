@@ -117,7 +117,9 @@ def err_code_text(subsys: int, code: int) -> str:
             code, f"çarpma kontrolü kodu {code}"
         )
     if name == "GPS":
-        return {0: "GPS sıçraması düzeldi", 2: "GPS sıçraması (glitch) algılandı"}.get(code, f"GPS hata kodu {code}")
+        return {0: "GPS sıçraması düzeldi", 2: "GPS sıçraması (glitch) algılandı"}.get(
+            code, f"GPS hata kodu {code}"
+        )
     if name == "EKFCHECK":
         return {0: "EKF varyansı düzeldi", 2: "EKF varyansı yüksek (kötü kestirim)"}.get(
             code, f"EKF kontrol kodu {code}"

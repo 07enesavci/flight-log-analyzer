@@ -18,7 +18,7 @@ AUTO_REASONS = {"MISSION_END", "MISSION_CMD", "THROW_COMPLETE", "FLIP_COMPLETE",
 class ModeChangeAnalyzer(BaseAnalyzer):
     name = "mode_changes"
     title_tr = "Mod değişiklikleri"
-    required: list[str] = []
+    required = []
     category = "security"
     order = 220
 
@@ -40,7 +40,7 @@ class ModeChangeAnalyzer(BaseAnalyzer):
             return None
         return bool(float(win.max()) - float(win.min()) > 50)
 
-    def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:  # noqa: C901
+    def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:
         c = self.section(cfg, "security")
         tol = float(c.get("rc_mode_change_tolerance_s", 1.0))
         armed = log.armed_intervals()
@@ -76,7 +76,8 @@ class ModeChangeAnalyzer(BaseAnalyzer):
 
         if external:
             desc = "; ".join(
-                f"{fmt_time(e['t'])} → {e['mode']} ({e.get('reason_text') or 'neden kaydı yok'})" for e in external[:6]
+                f"{fmt_time(e['t'])} → {e['mode']} ({e.get('reason_text') or 'neden kaydı yok'})"
+                for e in external[:6]
             )
             out.append(
                 self.finding(

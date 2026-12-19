@@ -36,7 +36,9 @@ def _split(source: str, text: str) -> list[Chunk]:
         title, _, body = part.partition("\n")
         body = body.strip()
         if body:
-            chunks.append(Chunk(source, title.strip(), body, tuple(sorted(set(CODE_RE.findall(body + title))))))
+            chunks.append(
+                Chunk(source, title.strip(), body, tuple(sorted(set(CODE_RE.findall(body + title)))))
+            )
     return chunks
 
 

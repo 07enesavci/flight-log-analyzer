@@ -21,7 +21,11 @@ ProgressFn = Callable[[str, float], None]
 def sort_findings(findings: list[Finding]) -> list[Finding]:
     return sorted(
         findings,
-        key=lambda f: (f.category == "security", -f.severity.rank, f.t_start if f.t_start is not None else 1e12),
+        key=lambda f: (
+            f.category == "security",
+            -f.severity.rank,
+            f.t_start if f.t_start is not None else 1e12,
+        ),
     )
 
 

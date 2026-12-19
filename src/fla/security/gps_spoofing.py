@@ -57,7 +57,9 @@ def gps_local(log: FlightLog, rate: float = 5.0) -> pd.DataFrame | None:
     if len(g) < 20:
         return None
     t = g.index.to_numpy(dtype=float)
-    n, e = to_local_ne(g["lat"].to_numpy(), g["lon"].to_numpy(), float(g["lat"].iloc[0]), float(g["lon"].iloc[0]))
+    n, e = to_local_ne(
+        g["lat"].to_numpy(), g["lon"].to_numpy(), float(g["lat"].iloc[0]), float(g["lon"].iloc[0])
+    )
     tt = np.arange(t[0], t[-1], 1.0 / rate)
     df = pd.DataFrame(
         {"n": np.interp(tt, t, n), "e": np.interp(tt, t, e)},
@@ -94,7 +96,9 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
         return out
 
     # ------------------------------------------------------------------ GPS–tutum
-    def _dynamics(self, log: FlightLog, loc: pd.DataFrame, air: np.ndarray, c: dict[str, Any]) -> list[Finding]:
+    def _dynamics(
+        self, log: FlightLog, loc: pd.DataFrame, air: np.ndarray, c: dict[str, Any]
+    ) -> list[Finding]:
         if log.attitude is None or air.sum() < 50 or log.vehicle_type not in ("copter", "unknown"):
             return []
         rate = 5.0
@@ -150,7 +154,7 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
                 Severity.WARNING,
                 "GPS hareketi ile aracın tutumu uyuşmuyor",
                 f"GPS'ten türetilen hız değişimi, aracın eğim açılarından beklenen ivmeyle "
-                f"{total_duration(iv):.0f} sn boyunca uyuşmuyor (10 sn pencerede maks {mism.max():.1f} m/s fark). "
+                f"{total_duration(iv):.0f} sn boyunca uyuşmuyor (10 sn pencerede maks {np.max(mism):.1f} m/s fark). "
                 f"Aralıklar: {fmt_intervals(iv)}. GPS'in bildirdiği hareket, aracın fiziksel olarak yaptığı "
                 f"hareketle tutarsız: GPS aldatma veya ciddi GPS arızası belirtisi.",
                 "Aynı zaman aralığında uydu sayısı, HDOP, GPS–baro irtifa farkı ve EKF konum oranını kontrol edin. "
@@ -158,7 +162,7 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
                 "değerlendirin.",
                 t_start=iv[0][0],
                 t_end=iv[-1][1],
-                metrics={"max_vel_mismatch": float(mism.max()), "mismatch_s": total_duration(iv)},
+                metrics={"max_vel_mismatch": float(np.max(mism)), "mismatch_s": total_duration(iv)},
                 plot_hint=["map", "gps_quality"],
             )
         ]
@@ -173,7 +177,7 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
         valid = air & np.isfinite(diff) & ~loc["gap"].to_numpy()
         if valid.sum() < 50:
             return []
-        first = np.flatnonzero(valid)[: int(15 * 5)]  # ilk 15 sn havada: ofset
+        first = np.flatnonzero(valid)[: (15 * 5)]  # ilk 15 sn havada: ofset
         diff = diff - np.median(diff[first])
         sm = uniform_filter1d(np.where(valid, diff, 0.0), 25)
         thr = float(c.get("gps_baro_diff_warn_m", 15.0))
@@ -272,7 +276,9 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
         ]
 
     # ------------------------------------------------------------------ imkânsız hareket
-    def _impossible(self, loc: pd.DataFrame, air: np.ndarray, c: dict[str, Any], log: FlightLog) -> list[Finding]:
+    def _impossible(
+        self, loc: pd.DataFrame, air: np.ndarray, c: dict[str, Any], log: FlightLog
+    ) -> list[Finding]:
         rate = 5.0
         vn = np.gradient(loc["n"].to_numpy(), 1.0 / rate)
         ve = np.gradient(loc["e"].to_numpy(), 1.0 / rate)

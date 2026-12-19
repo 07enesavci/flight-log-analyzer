@@ -49,7 +49,9 @@ def default_model_path(model_type: str = "iforest") -> Path:
     return model_dir() / f"{model_type}_v{FEATURE_VERSION}.joblib"
 
 
-def train(flights: list[FlightLog], model_type: str = "iforest", cfg: dict[str, Any] | None = None) -> AnomalyModel:
+def train(
+    flights: list[FlightLog], model_type: str = "iforest", cfg: dict[str, Any] | None = None
+) -> AnomalyModel:
     feats = [window_features(f, cfg) for f in flights]
     feats = [w for w in feats if not w.empty]
     if not feats:
@@ -71,7 +73,7 @@ def synthetic_normal_flights(n: int = 16, seed0: int = 1000) -> list[FlightLog]:
         for i in range(n):
             sc = get_scenario("normal_hover" if i % 2 == 0 else "normal_mission")
             cfg = sc.config(seed0 + i)
-            cfg.wind = 1.0 + (i % 4) * 0.8
+            cfg.wind_mps = 1.0 + (i % 4) * 0.8
             p = Path(d) / f"n{i}.bin"
             write_bin(simulate(cfg), str(p))
             flights.append(load_log(str(p), use_cache=False))
@@ -129,7 +131,13 @@ def detect_anomalies(
     thr = float(mcfg.get("score_threshold", 0.6))
     wf = window_features(flight, cfg)
     if wf.empty:
-        return {"findings": [], "model": model.kind, "n_windows": 0, "threshold": thr, "anomaly_fraction": 0.0}
+        return {
+            "findings": [],
+            "model": model.kind,
+            "n_windows": 0,
+            "threshold": thr,
+            "anomaly_fraction": 0.0,
+        }
     score = model.score(wf.X)
     half = float(mcfg.get("window_s", 2.0)) / 2
     hit = score > thr

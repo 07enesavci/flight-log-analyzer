@@ -101,6 +101,8 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "N", "C4", "PTH"]
 ignore = [
+    "E501",                         # satır uzunluğunu ruff format yönetir
+    "RUF012",                       # analiz modülü öznitelikleri tabanda ClassVar olarak tanımlı
     "RUF001", "RUF002", "RUF003",  # Türkçe karakterler (ı, ş, ğ) belirsiz sayılmasın
     "B008",                         # typer.Option varsayılan argüman kullanımı
     "N803", "N806",                 # sinyal işleme değişken adları (X, B)

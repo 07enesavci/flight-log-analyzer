@@ -147,7 +147,11 @@ def channel_grid(flight: FlightLog, cfg: dict[str, Any] | None = None) -> pd.Dat
         lat, lon = g["lat"].to_numpy(dtype=float), g["lon"].to_numpy(dtype=float)
         tt = g.index.to_numpy(dtype=float)
         dn = np.diff(lat, prepend=np.nan) * 111_320.0
-        de = np.diff(lon, prepend=np.nan) * 111_320.0 * np.cos(np.radians(np.nanmedian(lat) if np.isfinite(lat).any() else 0))
+        de = (
+            np.diff(lon, prepend=np.nan)
+            * 111_320.0
+            * np.cos(np.radians(np.nanmedian(lat) if np.isfinite(lat).any() else 0))
+        )
         dt = np.diff(tt, prepend=np.nan)
         dt[dt <= 0] = np.nan
         step_speed = np.hypot(dn, de) / dt
@@ -186,7 +190,10 @@ def channel_grid(flight: FlightLog, cfg: dict[str, Any] | None = None) -> pd.Dat
 
 
 def window_features(
-    flight: FlightLog, cfg: dict[str, Any] | None = None, window_s: float | None = None, step_s: float | None = None
+    flight: FlightLog,
+    cfg: dict[str, Any] | None = None,
+    window_s: float | None = None,
+    step_s: float | None = None,
 ) -> WindowFeatures:
     mcfg = (cfg or {}).get("ml", {})
     window_s = float(window_s or mcfg.get("window_s", 2.0))
@@ -197,12 +204,12 @@ def window_features(
         return WindowFeatures(np.empty(0), np.empty((0, len(names))), names)
     t = grid.index.to_numpy(dtype=float)
     V = grid.to_numpy(dtype=float)
-    w = max(2, int(round(window_s * GRID_HZ)))
+    w = max(2, round(window_s * GRID_HZ))
     centers, rows = [], []
     # Havada geçen ayrık aralıklar arasında boşluk olabilir: her pencerenin tamamı aynı aralıkta olmalı
     gaps = np.where(np.diff(t) > 1.5 / GRID_HZ)[0] + 1
     segments = np.split(np.arange(len(t)), gaps)
-    step = max(1, int(round(step_s * GRID_HZ)))
+    step = max(1, round(step_s * GRID_HZ))
     with np.errstate(all="ignore"):
         for seg in segments:
             for i0 in range(seg[0], seg[-1] - w + 2, step):

@@ -9,12 +9,16 @@ from fla.sim.flight import Fault, SimConfig, simulate, write_bin
 
 def swarm_configs(seed: int = 0, close_pair: bool = True, weak_vehicle: bool = True) -> list[SimConfig]:
     """3 araç: iha1 (40 m güney, 2 sn geç başlar), iha2 (8 m doğu), iha3 (iha2'nin 2 m doğusu → ayrılma ihlali)."""
-    base = {"mission": "square", "seed": seed}
     cfgs = [
-        SimConfig(**base, sysid=1, offset_n=-40.0, gps_start_ms=216_002_000),  # type: ignore[arg-type]
-        SimConfig(**base, sysid=2, offset_e=8.0),  # type: ignore[arg-type]
-        SimConfig(**base, sysid=3, offset_e=10.0 if close_pair else 16.0,  # type: ignore[arg-type]
-                  faults=[Fault("motor_weak", magnitude=0.7, params={"motor": 2})] if weak_vehicle else []),
+        SimConfig(mission="square", seed=seed, sysid=1, offset_n=-40.0, gps_start_ms=216_002_000),
+        SimConfig(mission="square", seed=seed, sysid=2, offset_e=8.0),
+        SimConfig(
+            mission="square",
+            seed=seed,
+            sysid=3,
+            offset_e=10.0 if close_pair else 16.0,
+            faults=[Fault("motor_weak", magnitude=0.7, params={"motor": 2})] if weak_vehicle else [],
+        ),
     ]
     for i, c in enumerate(cfgs):
         c.seed = seed * 10 + i

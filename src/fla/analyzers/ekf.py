@@ -43,7 +43,7 @@ class EKFAnalyzer(BaseAnalyzer):
         rejected: list[str] = []
         all_iv: list[tuple[float, float]] = []
         metrics: dict[str, Any] = {}
-        for col, (tr, sensor, _) in RATIO_INFO.items():
+        for col, (tr, _sensor, _) in RATIO_INFO.items():
             if col not in ekf:
                 continue
             s = ekf[col].astype(float).to_numpy()
@@ -55,7 +55,9 @@ class EKFAnalyzer(BaseAnalyzer):
                 rejected.append(f"{tr} (maks {np.nanmax(s):.2f}, {total_duration(iv):.1f} sn)")
                 all_iv += iv
         if rejected:
-            worst_col = max((k for k in RATIO_INFO if f"max_{k}" in metrics), key=lambda k: metrics[f"max_{k}"])
+            worst_col = max(
+                (k for k in RATIO_INFO if f"max_{k}" in metrics), key=lambda k: metrics[f"max_{k}"]
+            )
             out.append(
                 self.finding(
                     "EKF_INNOVATION_HIGH",

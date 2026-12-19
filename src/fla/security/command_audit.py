@@ -25,7 +25,7 @@ def _is_safety(name: str) -> bool:
 class CommandAuditAnalyzer(BaseAnalyzer):
     name = "command_audit"
     title_tr = "Komut denetimi"
-    required: list[str] = []
+    required = []
     category = "security"
     order = 210
 
@@ -43,7 +43,8 @@ class CommandAuditAnalyzer(BaseAnalyzer):
         changes = [
             p
             for p in log.param_changes
-            if p["name"] not in whitelist and in_intervals(np.array([p["t"]]), armed or [(0, log.duration_s)])[0]
+            if p["name"] not in whitelist
+            and in_intervals(np.array([p["t"]]), armed or [(0, log.duration_s)])[0]
         ]
         if changes:
             safety = [p for p in changes if _is_safety(p["name"])]
@@ -53,7 +54,8 @@ class CommandAuditAnalyzer(BaseAnalyzer):
                     "SEC_PARAM_CHANGE_INFLIGHT",
                     Severity.CRITICAL if safety else Severity.WARNING,
                     "Uçuş sırasında parametre değiştirildi",
-                    f"Araç arm'lı iken {len(changes)} parametre değişikliği kaydedildi: " + "; ".join(lines)
+                    f"Araç arm'lı iken {len(changes)} parametre değişikliği kaydedildi: "
+                    + "; ".join(lines)
                     + (
                         f". Güvenlikle ilgili parametreler: {', '.join(sorted({p['name'] for p in safety}))}."
                         if safety
@@ -81,7 +83,11 @@ class CommandAuditAnalyzer(BaseAnalyzer):
                 if ref:
                     lat0, lon0 = ref[0]["lat"], ref[0]["lon"]
                     dists = [
-                        float(haversine_m(np.array(lat0), np.array(lon0), np.array(x["lat"]), np.array(x["lon"])))
+                        float(
+                            haversine_m(
+                                np.array(lat0), np.array(lon0), np.array(x["lat"]), np.array(x["lon"])
+                            )
+                        )
                         for x in late
                         if np.isfinite(x.get("lat", np.nan)) and abs(x.get("lat", 0)) > 1e-6
                     ]
@@ -103,7 +109,11 @@ class CommandAuditAnalyzer(BaseAnalyzer):
                 )
 
         # ---------------------------------------------------------------- komut kaynakları
-        mav = [x for x in log.commands if x.get("source") == "MAVC" and in_intervals(np.array([x["t"]]), armed)[0]]
+        mav = [
+            x
+            for x in log.commands
+            if x.get("source") == "MAVC" and in_intervals(np.array([x["t"]]), armed)[0]
+        ]
         sources = sorted({(x.get("src_sys"), x.get("src_comp")) for x in mav})
         if len(sources) > 1:
             out.append(
@@ -129,7 +139,11 @@ class CommandAuditAnalyzer(BaseAnalyzer):
                 continue
             if any(abs(e["t"] - tc) < 5 for tc in crash_t):
                 continue
-            a = float(np.interp(e["t"], alt.index.to_numpy(dtype=float), alt.to_numpy())) if alt is not None else None
+            a = (
+                float(np.interp(e["t"], alt.index.to_numpy(dtype=float), alt.to_numpy()))
+                if alt is not None
+                else None
+            )
             if a is not None and a < 2.0:
                 continue
             out.append(

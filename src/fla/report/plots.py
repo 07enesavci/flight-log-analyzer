@@ -46,7 +46,7 @@ def decimate(s: pd.Series | pd.DataFrame, max_points: int = MAX_POINTS) -> Any:
         idx = np.concatenate([base + filled_lo.argmin(axis=1), base + filled_hi.argmax(axis=1),
                               np.arange(k * step, n)])  # fmt: skip
         return s.iloc[np.unique(idx)]
-    return s.iloc[::max(1, n // max_points)]
+    return s.iloc[:: max(1, n // max_points)]
 
 
 def _line(fig: go.Figure, s: pd.Series, name: str, color: str | None = None, row: int | None = None,
@@ -66,16 +66,33 @@ def _line(fig: go.Figure, s: pd.Series, name: str, color: str | None = None, row
 
 def _shade(fig: go.Figure, findings: list[Finding], codes_prefix: tuple[str, ...] | None = None,
            hint: str | None = None) -> None:  # fmt: skip
+    labelled: list[float] = []  # etiket konulan başlangıç zamanları (üst üste binmeyi önlemek için)
+    sel = []
     for f in findings:
         if f.t_start is None:
             continue
         if hint and hint not in f.plot_hint and not (codes_prefix and f.code.startswith(codes_prefix)):
             continue
+        sel.append(f)
+    starts = [float(f.t_start) for f in sel if f.t_start is not None]
+    ends = [float(f.t_end if f.t_end is not None else f.t_start) for f in sel if f.t_start is not None]
+    span = max(ends) - min(starts) if starts else 0.0
+    min_gap = max(span * 0.08, 3.0)
+    for f in sel:
+        assert f.t_start is not None
         t1 = f.t_end if f.t_end is not None else f.t_start + 1.0
+        # Aynı bölgede birden fazla bulgu varsa yalnızca ilkinin kodunu yaz; diğerleri gölge olarak kalır
+        show = all(abs(f.t_start - x) > min_gap for x in labelled)
+        if show:
+            labelled.append(f.t_start)
+        ann: dict[str, Any] = (
+            {"annotation_text": f.code, "annotation_position": "top left", "annotation_font_size": 9}
+            if show
+            else {}
+        )
         fig.add_vrect(
             x0=f.t_start, x1=max(t1, f.t_start + 0.5), fillcolor=f.severity.color,
-            opacity=0.10 if f.severity is not Severity.CRITICAL else 0.16, line_width=0,
-            annotation_text=f.code, annotation_position="top left", annotation_font_size=9,
+            opacity=0.08 if f.severity is not Severity.CRITICAL else 0.13, line_width=0, **ann,
         )  # fmt: skip
 
 
@@ -109,10 +126,18 @@ def plot_overview(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) 
         typ = e.get("type")
         if typ not in ("mode", "failsafe", "crash", "arm", "disarm"):
             continue
-        color = {"mode": "#555", "failsafe": "#d62728", "crash": "#d62728", "arm": "#2ca02c", "disarm": "#2ca02c"}[typ]
+        color = {
+            "mode": "#555",
+            "failsafe": "#d62728",
+            "crash": "#d62728",
+            "arm": "#2ca02c",
+            "disarm": "#2ca02c",
+        }[typ]
         label = e.get("mode") if typ == "mode" else {"failsafe": "FAILSAFE", "crash": "CRASH", "arm": "ARM",
                                                        "disarm": "DISARM"}[typ]  # fmt: skip
-        fig.add_vline(x=e["t"], line_width=1, line_dash="dash" if typ == "mode" else "solid", line_color=color)
+        fig.add_vline(
+            x=e["t"], line_width=1, line_dash="dash" if typ == "mode" else "solid", line_color=color
+        )
         fig.add_annotation(x=e["t"], y=ymax, text=str(label), showarrow=False, yshift=10, textangle=-30,
                            font={"size": 9, "color": color})  # fmt: skip
     for f in findings:
@@ -120,7 +145,11 @@ def plot_overview(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) 
             fig.add_vrect(x0=f.t_start, x1=f.t_end, fillcolor="#d62728", opacity=0.12, line_width=0,
                           annotation_text="crash öncesi 10 sn", annotation_font_size=9)  # fmt: skip
     fig.update_yaxes(title_text="İrtifa (m)", secondary_y=False)
-    fig.update_yaxes(title_text="Hız (m/s)", secondary_y=True, showgrid=False)
+    vmax = 1.0
+    if log.gps is not None and "speed" in log.gps and log.gps["speed"].notna().any():
+        vmax = max(1.0, float(np.nanpercentile(log.gps["speed"], 99.5)) * 1.15)
+    fig.update_yaxes(title_text="Hız (m/s)", secondary_y=True, showgrid=False, range=[0, vmax])
+    fig.update_yaxes(rangemode="tozero", secondary_y=False)
     return _finish(fig, "Uçuş profili ve olaylar", height=380)
 
 
@@ -203,7 +232,7 @@ def plot_motors(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) ->
     fig = go.Figure()
     for i, col in enumerate(m.columns):
         _line(fig, m[col], col.upper(), PALETTE[i % len(PALETTE)])
-    pmin, pmax = log.motor_pwm_range
+    _, pmax = log.motor_pwm_range
     _hline(fig, pmax, "PWM maks", Severity.CRITICAL.color)
     _shade(fig, findings, ("MOT_",), "motors")
     return _finish(fig, "Motor çıkışları (PWM)", "PWM (µs)")

@@ -49,7 +49,7 @@ class OllamaClient:
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"},
                                      method="POST" if data else "GET")  # fmt: skip
         try:
-            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:  # noqa: S310 (yerel adres)
+            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", "replace")[:300]

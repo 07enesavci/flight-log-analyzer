@@ -97,7 +97,10 @@ class GPSAnalyzer(BaseAnalyzer):
                         REC_GPS,
                         t_start=iv[0][0],
                         t_end=iv[-1][1],
-                        metrics={"max_hdop": float(np.nanmax(hd[has_fix])), "high_hdop_s": total_duration(iv)},
+                        metrics={
+                            "max_hdop": float(np.nanmax(hd[has_fix])),
+                            "high_hdop_s": total_duration(iv),
+                        },
                         plot_hint=["gps_quality"],
                     )
                 )
@@ -133,9 +136,12 @@ class GPSAnalyzer(BaseAnalyzer):
                             REC_GPS + " İkinci bir GPS (GPS_AUTO_SWITCH / blending) güvenilirliği artırır.",
                             t_start=float(tj[0]) - 0.5,
                             t_end=float(tj[-1]) + 0.5,
-                            metrics={"jump_count": len(idx), "max_jump_m": float(d[idx].max()),
-                                     "max_jump_speed": float(spd[idx].max())},
+                            metrics={
+                                "jump_count": len(idx),
+                                "max_jump_m": float(d[idx].max()),
+                                "max_jump_speed": float(spd[idx].max()),
+                            },
                             plot_hint=["map", "gps_quality"],
-                        )  # fmt: skip
+                        )
                     )
         return out

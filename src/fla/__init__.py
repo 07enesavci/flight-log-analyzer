@@ -16,14 +16,16 @@ from fla.models import AnalysisResult, Finding, FlightLog, Severity
 __all__ = ["AnalysisResult", "Finding", "FlightLog", "Severity", "__version__", "analyze_file", "load_log"]
 
 
-def load_log(path: str, use_cache: bool = True):  # type: ignore[no-untyped-def]
+def load_log(path: str, use_cache: bool = True) -> FlightLog:
     """Bir log dosyasını (.bin / .ulg) okuyup :class:`FlightLog` döndürür."""
     from fla.parsers import load_log as _load
 
     return _load(path, use_cache=use_cache)
 
 
-def analyze_file(path: str, config_path: str | None = None, use_cache: bool = True, ml: bool = False):  # type: ignore[no-untyped-def]
+def analyze_file(
+    path: str, config_path: str | None = None, use_cache: bool = True, ml: bool = False
+) -> AnalysisResult:
     """Log dosyasını okuyup tüm analizleri çalıştırır ve :class:`AnalysisResult` döndürür."""
     from fla.pipeline import analyze_path
 

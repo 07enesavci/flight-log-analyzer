@@ -98,7 +98,9 @@ class DataFlashLog:
     @property
     def message_types(self) -> list[str]:
         by_id = {f.type_id: f.name for f in self.formats.values()}
-        return sorted(by_id[i] for i, offs in self.offsets.items() if i in by_id and len(offs) and i != FMT_ID)
+        return sorted(
+            by_id[i] for i, offs in self.offsets.items() if i in by_id and len(offs) and i != FMT_ID
+        )
 
     def counts(self) -> dict[str, int]:
         by_id = {f.type_id: f.name for f in self.formats.values()}

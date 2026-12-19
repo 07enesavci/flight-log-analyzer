@@ -25,13 +25,13 @@ NOTABLE = [
 class EventsAnalyzer(BaseAnalyzer):
     name = "events"
     title_tr = "Olaylar"
-    required: list[str] = []
+    required = []
     order = 90
 
     def can_run(self, log: FlightLog) -> bool:
         return True
 
-    def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:  # noqa: C901
+    def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:
         c = self.section(cfg, "events")
         out: list[Finding] = []
 
@@ -40,7 +40,9 @@ class EventsAnalyzer(BaseAnalyzer):
         fs_modes = [e for e in log.events if e.get("type") == "mode" and e.get("failsafe")]
         if fs_events or fs_modes:
             lines = [f"{fmt_time(e['t'])} {e.get('text', '')}" for e in fs_events]
-            lines += [f"{fmt_time(e['t'])} {e.get('mode')} moduna geçiş ({e.get('reason_text')})" for e in fs_modes]
+            lines += [
+                f"{fmt_time(e['t'])} {e.get('mode')} moduna geçiş ({e.get('reason_text')})" for e in fs_modes
+            ]
             t0 = min(e["t"] for e in fs_events + fs_modes)
             out.append(
                 self.finding(
@@ -113,7 +115,9 @@ class EventsAnalyzer(BaseAnalyzer):
         # armed_intervals() eşleşmeyen arm için aralığı log sonuna kadar uzatır
         still_armed = bool(armed_ivs) and armed_ivs[-1][1] >= log.duration_s - 1e-6
         airborne_end = (alt_end is not None and alt_end > float(c.get("unexpected_end_alt_m", 3.0))) or (
-            alt_end is None and thr_end is not None and thr_end > float(c.get("unexpected_end_throttle", 0.25))
+            alt_end is None
+            and thr_end is not None
+            and thr_end > float(c.get("unexpected_end_throttle", 0.25))
         )
         truncated = bool(log.meta.get("truncated"))
         if airborne_end and (still_armed or not last_disarm):

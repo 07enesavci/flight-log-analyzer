@@ -124,5 +124,7 @@ class AnomalyModel:
         if not isinstance(m, AnomalyModel):
             raise ValueError(f"{path} geçerli bir fla anomali modeli değil.")
         if m.feature_version != FEATURE_VERSION:
-            raise ValueError(f"Model öznitelik sürümü ({m.feature_version}) güncel değil ({FEATURE_VERSION}); yeniden eğitin.")
+            raise ValueError(
+                f"Model öznitelik sürümü ({m.feature_version}) güncel değil ({FEATURE_VERSION}); yeniden eğitin."
+            )
         return m

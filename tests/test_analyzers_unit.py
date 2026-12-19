@@ -1,0 +1,225 @@
+"""Analiz modüllerinin sentetik tablolarla birim testleri ve pipeline davranışı."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from fla.analyzers import discover, get_analyzers
+from fla.analyzers.base import REGISTRY, BaseAnalyzer
+from fla.config import load_config
+from fla.models import Finding, FlightLog, Severity
+from fla.pipeline import analyze_flight, sort_findings
+
+CFG = load_config()
+T = np.arange(0, 100, 0.1)
+
+
+def _base_log(**tables: Any) -> FlightLog:
+    """10-90 sn arası 10 m'de uçan, 5. sn'de arm/95. sn'de disarm olan araç."""
+    log = FlightLog("synthetic.bin", "ardupilot", "copter", duration_s=100.0)
+    alt = np.clip(np.minimum(T - 10, 90 - T), 0, 10)
+    log.ctun = pd.DataFrame({"alt": alt, "thr_out": np.where(alt > 0.5, 0.45, 0.0)}, index=T)
+    log.events = [{"t": 5.0, "type": "arm", "text": "arm"}, {"t": 95.0, "type": "disarm", "text": "disarm"}]
+    for k, v in tables.items():
+        setattr(log, k, v)
+    return log
+
+
+def _run(name: str, log: FlightLog) -> list[Finding]:
+    return REGISTRY[name]().analyze(log, CFG)
+
+
+def _codes(fs: list[Finding]) -> set[str]:
+    return {f.code for f in fs}
+
+
+def test_registry_discovers_all() -> None:
+    names = set(discover())
+    assert {
+        "vibration",
+        "battery",
+        "motors",
+        "gps",
+        "compass",
+        "attitude",
+        "ekf",
+        "power",
+        "events",
+        "gps_spoofing",
+        "command_audit",
+        "mode_changes",
+    } <= names
+    assert [a.name for a in get_analyzers(["gps"])] == ["gps"]
+    with pytest.raises(KeyError, match="Bilinmeyen analiz"):
+        get_analyzers(["yok"])
+    assert "gps" not in [a.name for a in get_analyzers(exclude=["gps"])]
+
+
+def test_vibration_levels() -> None:
+    rng = np.random.default_rng(0)
+    vib = pd.DataFrame(
+        {
+            "vibe_x": 10 + rng.normal(0, 1, len(T)),
+            "vibe_y": 10 + rng.normal(0, 1, len(T)),
+            "vibe_z": np.where((T > 20) & (T < 80), 70.0, 12.0),
+            "clip_0": 0,
+            "clip_1": 0,
+            "clip_2": np.where(T > 50, 40, 0),
+        },
+        index=T,
+    )
+    fs = _run("vibration", _base_log(vibration=vib))
+    codes = _codes(fs)
+    assert {"VIB_HIGH_Z", "VIB_CLIPPING"} <= codes
+    z = next(f for f in fs if f.code == "VIB_HIGH_Z")
+    assert z.severity is Severity.CRITICAL and 15 < (z.t_start or 0) < 30
+    calm = vib.assign(vibe_z=12.0, clip_2=0)
+    assert not {"VIB_HIGH_Z", "VIB_CLIPPING"} & _codes(_run("vibration", _base_log(vibration=calm)))
+
+
+def test_battery_low_cell_and_no_current() -> None:
+    volt = np.where(T < 70, 16.0, 13.0)  # 4S, 3.25 V/hücre
+    bat = pd.DataFrame({"voltage": volt, "current": 0.0, "consumed_mah": 0.0}, index=T)
+    log = _base_log(battery=bat)
+    log.params["BATT_CAPACITY"] = 5000
+    codes = _codes(_run("battery", log))
+    assert "BAT_LOW_CELL" in codes and "BAT_NO_CURRENT" in codes
+
+
+def test_gps_fix_lost_and_jump() -> None:
+    lat = np.full(len(T), 41.0)
+    lon = np.full(len(T), 29.0)
+    lat[(T > 40) & (T < 40.5)] += 0.002  # ~220 m sıçrama
+    fix = np.where((T > 60) & (T < 70), 1, 3)
+    gps = pd.DataFrame(
+        {
+            "lat": np.where(fix >= 3, lat, np.nan),
+            "lon": np.where(fix >= 3, lon, np.nan),
+            "alt": 100.0,
+            "nsats": np.where(fix >= 3, 14, 3),
+            "hdop": np.where(fix >= 3, 0.8, 9.9),
+            "fix_type": fix,
+            "speed": 0.1,
+        },
+        index=T,
+    )
+    codes = _codes(_run("gps", _base_log(gps=gps)))
+    assert {"GPS_FIX_LOST", "GPS_JUMP"} <= codes
+
+
+def test_power_vcc() -> None:
+    vcc = np.where((T > 30) & (T < 32), 4.3, 5.1)
+    codes = _codes(_run("power", _base_log(power=pd.DataFrame({"vcc": vcc}, index=T))))
+    assert "PWR_VCC_RANGE" in codes
+    assert not _run("power", _base_log(power=pd.DataFrame({"vcc": 5.05}, index=T)))
+
+
+def test_ekf_innovation() -> None:
+    r = np.where((T > 40) & (T < 50), 1.4, 0.2)
+    ekf = pd.DataFrame({"vel_ratio": r, "pos_ratio": r, "hgt_ratio": 0.1, "mag_ratio": 0.1}, index=T)
+    assert "EKF_INNOVATION_HIGH" in _codes(_run("ekf", _base_log(ekf=ekf)))
+
+
+def test_events_failsafe_and_crash() -> None:
+    log = _base_log()
+    log.events += [
+        {"t": 50.0, "type": "failsafe", "subsys_name": "FAILSAFE_RADIO", "text": "Radio failsafe"},
+        {"t": 60.0, "type": "crash", "text": "Crash detected"},
+    ]
+    log.events.sort(key=lambda e: e["t"])
+    codes = _codes(_run("events", log))
+    assert {"EVT_FAILSAFE", "EVT_CRASH"} <= codes
+
+
+def test_attitude_tracking() -> None:
+    rng = np.random.default_rng(1)
+    roll = rng.normal(0, 0.3, len(T))
+    att = pd.DataFrame(
+        {
+            "roll": roll,
+            "des_roll": roll + np.where((T > 30) & (T < 60), 12.0, 0.0),
+            "pitch": 0.0,
+            "des_pitch": 0.0,
+            "yaw": 90.0,
+            "des_yaw": 90.0,
+        },
+        index=T,
+    )
+    assert "ATT_TRACKING_ERROR" in _codes(_run("attitude", _base_log(attitude=att)))
+
+
+def test_motor_imbalance() -> None:
+    m = pd.DataFrame({"m1": 1500.0, "m2": 1500.0, "m3": 1720.0, "m4": 1500.0}, index=T)
+    log = _base_log(motors=m)
+    log.params["FRAME_CLASS"] = 1
+    log.params["FRAME_TYPE"] = 1
+    codes = _codes(_run("motors", log))
+    assert codes & {"MOT_IMBALANCE", "MOT_COG_OFFSET", "MOT_YAW_IMBALANCE"}
+
+
+def test_command_audit_param_change() -> None:
+    log = _base_log()
+    log.param_changes = [{"t": 50.0, "name": "FS_THR_ENABLE", "old": 1.0, "new": 0.0}]
+    fs = _run("command_audit", log)
+    f = next(x for x in fs if x.code == "SEC_PARAM_CHANGE_INFLIGHT")
+    assert f.severity is Severity.CRITICAL and f.category == "security"
+    cfg = load_config()
+    cfg["security"]["param_change_whitelist"] = ["FS_THR_ENABLE"]
+    assert not [
+        x for x in REGISTRY["command_audit"]().analyze(log, cfg) if x.code == "SEC_PARAM_CHANGE_INFLIGHT"
+    ]
+
+
+def test_empty_log_runs_safely() -> None:
+    res = analyze_flight(FlightLog("e.bin", "unknown", "unknown"), CFG)
+    assert res.score == 100
+    assert (
+        "vibration" in res.analyzers_skipped and "veri yok" in res.analyzers_skipped["vibration"].lower()
+    ) or res.analyzers_skipped["vibration"]
+
+
+# ---------------------------------------------------------------------- pipeline
+def test_pipeline_only_exclude_progress(bin_logs) -> None:  # type: ignore[no-untyped-def]
+    from fla.parsers import load_log
+
+    f = load_log(bin_logs["high_vibration"], use_cache=False)
+    calls: list[tuple[str, float]] = []
+    r = analyze_flight(f, CFG, only=["vibration"], progress=lambda m, x: calls.append((m, x)))
+    assert r.analyzers_run == ["vibration"] and {x.analyzer for x in r.findings} == {"vibration"}
+    assert calls and calls[-1][1] == 1.0
+    r2 = analyze_flight(f, CFG, exclude=["vibration"])
+    assert "vibration" not in r2.analyzers_run
+    assert all(t >= 0 for t in r2.timings.values())
+
+
+def test_pipeline_isolates_analyzer_errors(monkeypatch: pytest.MonkeyPatch, bin_logs) -> None:  # type: ignore[no-untyped-def]
+    from fla.parsers import load_log
+
+    class Boom(BaseAnalyzer):
+        name = "boom_test"
+        title_tr = "Patlayan"
+
+        def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:
+            raise RuntimeError("kasıtlı hata")
+
+    try:
+        r = analyze_flight(load_log(bin_logs["normal_hover"], use_cache=False), CFG)
+        assert r.analyzers_skipped["boom_test"].startswith("hata: RuntimeError")
+        assert r.score == 100  # diğer modüller çalışmaya devam eder
+    finally:
+        REGISTRY.pop("boom_test", None)
+
+
+def test_sort_findings_order() -> None:
+    fs = [
+        Finding("a", "A", Severity.INFO, "t", "d", "r"),
+        Finding("a", "B", Severity.CRITICAL, "t", "d", "r", 50.0),
+        Finding("a", "C", Severity.CRITICAL, "t", "d", "r", 10.0),
+        Finding("a", "D", Severity.WARNING, "t", "d", "r"),
+    ]
+    assert [f.code for f in sort_findings(fs)][:2] == ["C", "B"]
+    assert sort_findings(fs)[-1].code == "A"
