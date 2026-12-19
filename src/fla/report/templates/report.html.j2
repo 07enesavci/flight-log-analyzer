@@ -5,59 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Uçuş Analiz Raporu — {{ file_name }}</title>
 {{ plotly_js | safe }}
-<style>
-  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#667085; --border:#e4e7ec;
-          --info:#2f7ed8; --warning:#e6a700; --critical:#d62728; --ok:#2ca02c; --accent:#1f4e8c; }
-  * { box-sizing: border-box; }
-  body { margin:0; font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
-  header { background: linear-gradient(120deg,#16325c,#1f4e8c); color:#fff; padding:24px 32px; }
-  header h1 { margin:0 0 4px; font-size:22px; font-weight:600; }
-  header .sub { opacity:.85; font-size:13px; }
-  main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 60px; }
-  nav.toc { position: sticky; top:0; z-index:10; background:rgba(246,247,249,.95); backdrop-filter: blur(4px); padding:8px 0; margin-bottom:10px; border-bottom:1px solid var(--border); }
-  nav.toc a { margin-right:14px; color:var(--accent); text-decoration:none; font-size:13px; font-weight:500; }
-  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:12px; }
-  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px 18px; }
-  .card h2 { margin:0 0 12px; font-size:17px; }
-  .stat .v { font-size:20px; font-weight:600; } .stat .k { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
-  .hero { display:grid; grid-template-columns: 220px 1fr; gap:16px; margin-bottom:16px; }
-  @media (max-width: 760px) { .hero { grid-template-columns: 1fr; } }
-  .score { text-align:center; }
-  .score svg { width:160px; height:160px; }
-  .score .label { font-size:15px; font-weight:600; margin-top:4px; }
-  .badge { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:600; color:#fff; }
-  .b-info { background:var(--info); } .b-warning { background:var(--warning); } .b-critical { background:var(--critical); }
-  .counts span { margin-right:10px; font-size:14px; }
-  section { margin-top:18px; }
-  .narrative p { margin:6px 0; } .narrative ol { margin:6px 0 6px 20px; padding:0; }
-  .filters button { border:1px solid var(--border); background:#fff; border-radius:6px; padding:4px 10px; margin-right:6px; cursor:pointer; font-size:13px; }
-  .filters button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
-  .finding { border-left:5px solid var(--info); background:#fff; border-radius:8px; border-top:1px solid var(--border); border-right:1px solid var(--border); border-bottom:1px solid var(--border); padding:12px 16px; margin:10px 0; cursor:pointer; transition: box-shadow .15s; }
-  .finding:hover { box-shadow: 0 2px 10px rgba(16,24,40,.08); }
-  .finding.sev-warning { border-left-color:var(--warning); } .finding.sev-critical { border-left-color:var(--critical); }
-  .finding .head { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
-  .finding .title { font-weight:600; font-size:15px; }
-  .finding .code { font-family: Consolas, monospace; font-size:12px; color:var(--muted); }
-  .finding .time { font-size:12px; color:var(--muted); margin-left:auto; }
-  .finding .desc { margin:6px 0; font-size:14px; }
-  .finding .rec { background:#f2f6fc; border-radius:6px; padding:8px 10px; font-size:13.5px; }
-  .finding .rec b { color:var(--accent); }
-  details { margin-top:6px; font-size:13px; } summary { cursor:pointer; color:var(--muted); }
-  table { border-collapse: collapse; width:100%; font-size:13px; }
-  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); }
-  th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; }
-  .plot { background:#fff; border:1px solid var(--border); border-radius:10px; padding:6px; margin:12px 0; }
-  .map { height: 520px; border-radius:10px; overflow:hidden; border:1px solid var(--border); }
-  .map iframe { width:100%; height:520px; border:0; }
-  .security { border-left:5px solid var(--ok); }
-  .note { color:var(--muted); font-size:12.5px; font-style: italic; }
-  .two { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
-  @media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
-  footer { text-align:center; color:var(--muted); font-size:12px; margin-top:40px; }
-  .muted { color: var(--muted); }
-  .flash { animation: flash 1.2s ease-out; } @keyframes flash { 0% { box-shadow: 0 0 0 4px #ffd54f; } 100% { box-shadow:none; } }
-  @media print { nav.toc, .filters { display:none; } .finding { break-inside: avoid; } }
-</style>
+{% include '_style.html' %}
 </head>
 <body>
 {% macro finding_card(f) %}

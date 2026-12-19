@@ -189,12 +189,16 @@ class AnalysisResult:
         return c
 
     @property
+    def has_critical(self) -> bool:
+        return any(f.severity is Severity.CRITICAL for f in self.health_findings)
+
+    @property
     def score_color(self) -> str:
-        return score_color(self.score)
+        return score_color(self.score, self.has_critical)
 
     @property
     def score_label(self) -> str:
-        return score_label(self.score)
+        return score_label(self.score, self.has_critical)
 
     def to_dict(self) -> dict[str, Any]:
         log = self.log
@@ -239,16 +243,18 @@ def compute_score(findings: list[Finding], weights: dict[str, float] | None = No
     return int(max(0, min(100, round(score))))
 
 
-def score_color(score: int) -> str:
-    if score >= 80:
+def score_color(score: int, has_critical: bool = False) -> str:
+    """Skor rengi. Kritik bulgu varsa skor yüksek olsa bile en iyi ihtimalle sarı."""
+    if score >= 80 and not has_critical:
         return "#2ca02c"
     if score >= 50:
         return "#e6a700"
     return "#d62728"
 
 
-def score_label(score: int) -> str:
-    if score >= 80:
+def score_label(score: int, has_critical: bool = False) -> str:
+    """Skor etiketi. Kritik bulgu varsa skor yüksek olsa bile en iyi ihtimalle "Dikkat"."""
+    if score >= 80 and not has_critical:
         return "İyi"
     if score >= 50:
         return "Dikkat"

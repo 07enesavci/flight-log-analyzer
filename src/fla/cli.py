@@ -20,6 +20,7 @@ from typing import Any
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
@@ -33,6 +34,7 @@ app = typer.Typer(
     no_args_is_help=True,
     rich_markup_mode="rich",
     add_completion=False,
+    pretty_exceptions_show_locals=False,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
 ml_app = typer.Typer(help="Makine öğrenmesi: anomali modeli eğitme ve değerlendirme.", no_args_is_help=True)
@@ -114,7 +116,7 @@ def print_result(result: Any, show_info: bool = True) -> None:
         for f in findings:
             sev = f.severity.value
             title = f.title if f.category != "security" else f"[güvenlik] {f.title}"
-            t.add_row(Text(SEV_TR[sev], style=SEV_STYLE[sev]), f.code, title, _fmt_t(f.t_start))
+            t.add_row(Text(SEV_TR[sev], style=SEV_STYLE[sev]), f.code, Text(title), _fmt_t(f.t_start))
         console.print(t)
     else:
         console.print("[green]Bulgu yok — tüm kontroller geçti.[/]")
@@ -210,7 +212,7 @@ def analyze(
         else:
             print_result(result, show_info=not hide_info)
             if llm_text:
-                console.print(Panel(llm_text, title=f"Yapay zekâ özeti ({llm_model})", border_style="blue"))
+                console.print(Panel(Text(llm_text), title=f"Yapay zekâ özeti ({llm_model})", border_style="blue"))
             elif not llm:
                 from fla.narrative import build_narrative
 
@@ -218,7 +220,7 @@ def analyze(
                 if n["recommendations"] and (result.counts()["critical"] or result.counts()["warning"]):
                     console.print("[bold]Önerilen adımlar:[/]")
                     for i, r in enumerate(n["recommendations"][:4], 1):
-                        console.print(f"  {i}. {r}")
+                        console.print(f"  {i}. {escape(r)}")
 
         if not no_report:
             html_path = _report_path(path, out, multi, ".html")
@@ -349,9 +351,16 @@ def demo(
     seed: int = typer.Option(0, help="Rastgelelik tohumu."),
     run: bool = typer.Option(True, "--analyze/--no-analyze", help="Üretilen logları analiz et."),
     px4: bool = typer.Option(False, "--px4", help="PX4 ULog (.ulg) formatında da üret."),
+    swarm_demo: bool = typer.Option(False, "--swarm", help="3 araçlı sürü demosu da üret (klasör/swarm)."),
 ) -> None:
     """Etiketli örnek loglar üretir (SITL gerekmez) ve analiz eder — aracı denemenin en hızlı yolu."""
     from fla.sim.scenarios import SCENARIOS, generate_all
+
+    if swarm_demo:
+        from fla.sim.swarm import generate_swarm
+
+        sp = generate_swarm(directory / "swarm", seed=seed)
+        console.print(f"[green]Sürü demosu:[/] {sp[0].parent}  →  fla swarm {sp[0].parent} --open")
 
     paths = generate_all(directory, seed=seed, names=scenario or None)
     if px4:
@@ -445,7 +454,8 @@ def swarm(
             style = "red" if md < min_sep else "green"
             console.print(f"Minimum araçlar arası mesafe: [{style}]{md:.1f} m[/] ({res.min_pair})")
         for f in res.findings:
-            console.print(f"[{SEV_STYLE[f.severity.value]}]{SEV_TR[f.severity.value]}[/] {f.title}: {f.description}")
+            console.print(f"[{SEV_STYLE[f.severity.value]}]{SEV_TR[f.severity.value]}[/] {escape(f.title)}: "
+                          f"{escape(f.description)}")
     write_swarm_html(res, out)
     if not json_out:
         console.print(f"[green]Filo raporu:[/] {out}")
@@ -478,7 +488,7 @@ def compare(
     for c in ("Metrik", "Önce", "Sonra", "Değişim"):
         t.add_column(c)
     for m in cmp["metrics"]:
-        t.add_row(m["name"], f"{m['before']:.3g}", f"{m['after']:.3g}", m["change"])
+        t.add_row(escape(m["name"]), f"{m['before']:.3g}", f"{m['after']:.3g}", m["change"])
     console.print(t)
     if cmp["param_diff"]:
         pt = Table(title="Parametre farkları", header_style="bold")
@@ -511,7 +521,7 @@ def ask(
         err.print(f"[red]LLM kullanılamıyor:[/] {exc}")
         err.print("Kurulum: https://ollama.com → [bold]ollama pull qwen2.5:7b[/]")
         raise typer.Exit(1) from exc
-    console.print(Panel(text, title=f"Yanıt ({client.model})", border_style="blue"))
+    console.print(Panel(Text(text), title=f"Yanıt ({client.model})", border_style="blue"))
 
 
 # ---------------------------------------------------------------------- ML

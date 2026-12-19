@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filo (Sürü) Analiz Raporu</title>
+{{ plotly_js | safe }}
+{% include '_style.html' %}
+</head>
+<body>
+<header>
+  <h1>Filo (Sürü) Analiz Raporu</h1>
+  <div class="sub">{{ n }} İHA · senkronizasyon: {{ sync_text }} · oluşturulma {{ generated }} · flight-log-analyzer {{ version }}</div>
+</header>
+<main>
+  <nav class="toc"><a href="#ozet">Özet</a><a href="#filo">Filo sağlığı</a><a href="#mesafe">Mesafeler</a><a href="#harita">Harita</a></nav>
+  <section id="ozet" class="hero">
+    <div class="card score">
+      <div class="stat"><div class="k">Filo ortalama skoru</div><div class="v" style="font-size:40px;color:{{ fleet_color }}">{{ fleet_score }}</div></div>
+      <div class="stat" style="margin-top:10px"><div class="k">En zayıf halka</div><div class="v" style="color:var(--critical)">{{ weakest }}</div></div>
+    </div>
+    <div class="card">
+      <div class="grid">
+        <div class="stat"><div class="k">Minimum mesafe</div><div class="v" style="color:{{ 'var(--critical)' if min_bad else 'var(--ok)' }}">{{ min_distance }}</div><div class="muted">{{ min_pair or '' }}</div></div>
+        <div class="stat"><div class="k">Güvenli sınır</div><div class="v">{{ "%.1f"|format(min_sep) }} m</div></div>
+        <div class="stat"><div class="k">Ayrılma ihlali</div><div class="v">{{ violations|length }}</div></div>
+      </div>
+      {% for f in findings %}
+      <div class="finding sev-{{ f.severity }}">
+        <div class="head"><span class="badge b-{{ f.severity }}">{{ sev_tr[f.severity] }}</span><span class="title">{{ f.title }}</span><span class="code">{{ f.code }}</span>
+        {% if f.t_start is not none %}<span class="time">{{ fmt_time(f.t_start) }}</span>{% endif %}</div>
+        <div class="desc">{{ f.description }}</div>
+        <div class="rec"><b>Ne yapmalı:</b> {{ f.recommendation }}</div>
+      </div>
+      {% else %}
+      <p>Filo düzeyinde sorun bulunmadı.</p>
+      {% endfor %}
+    </div>
+  </section>
+  <section id="filo" class="card">
+    <h2>Filo sağlık tablosu</h2>
+    <table>
+      <tr><th>İHA</th><th>Skor</th><th>Kritik</th><th>Uyarı</th><th>Formasyon hatası (RMS)</th><th>Senkron</th><th>Öne çıkan bulgular</th></tr>
+      {% for v in vehicles %}
+      <tr><td><b>{{ v.name }}</b></td>
+        <td><span class="badge" style="background:{{ v.color }}">{{ v.score }}</span></td>
+        <td>{{ v.critical }}</td><td>{{ v.warning }}</td>
+        <td>{{ "%.1f m"|format(v.formation_error_m) if v.formation_error_m is not none else "-" }}</td>
+        <td>{{ v.sync }} ({{ "%+.1f"|format(v.offset_s) }} sn)</td>
+        <td class="muted">{{ v.top|join("; ") or "-" }}</td></tr>
+      {% endfor %}
+    </table>
+  </section>
+  {% if dist_plot %}<section id="mesafe" class="plot">{{ dist_plot | safe }}</section>{% endif %}
+  {% if alt_plot %}<section class="plot">{{ alt_plot | safe }}</section>{% endif %}
+  {% if violations %}
+  <section class="card"><h2>Ayrılma ihlalleri</h2>
+    <table><tr><th>Çift</th><th>Başlangıç</th><th>Bitiş</th><th>En yakın</th></tr>
+    {% for v in violations[:100] %}<tr><td>{{ v.a }} – {{ v.b }}</td><td>{{ fmt_time(v.t_start) }}</td><td>{{ fmt_time(v.t_end) }}</td><td>{{ "%.1f"|format(v.dist) }} m</td></tr>{% endfor %}
+    </table>
+  </section>
+  {% endif %}
+  {% if map_html %}<section id="harita" class="card"><h2>Rotalar</h2><div class="map">{{ map_html | safe }}</div></section>{% endif %}
+  <footer>Zaman ekseni: ortak zaman (en erken başlayan logun başlangıcı = 0). Her İHA için ayrıntılı rapor: <code>fla analyze &lt;log&gt;</code></footer>
+</main>
+</body>
+</html>
