@@ -12,7 +12,7 @@ Mission Planner veya Flight Review ile log incelemek, hangi grafiğe neden bakı
 
 | | |
 |---|---|
-| 🔍 **Kural tabanlı teşhis** | Titreşim (+FFT, notch önerisi), batarya, motor dengesi, GPS, pusula, tutum/PID, EKF, güç, failsafe/crash olayları. Toplam 50+ bulgu kodu. |
+| 🔍 **Kural tabanlı teşhis** | Titreşim (+FFT, notch önerisi), batarya, motor dengesi, ESC telemetrisi (sıcaklık, RPM, desync), GPS, pusula, tutum/PID, EKF, güç, failsafe/crash olayları. Toplam 50+ bulgu kodu. |
 | 🛡️ **Güvenlik analizi** | GPS aldatma (spoofing) belirtileri (GPS–IMU, GPS–baro tutarsızlığı, sistematik kayma, uydu/zaman sıçraması), uçuşta parametre/görev değişikliği, kumandasız mod değişikliği. |
 | 🤖 **ML anomali tespiti** | Isolation Forest, One-Class SVM, autoencoder, LSTM autoencoder (PyTorch, isteğe bağlı). Kuralların kaçırabileceği durumları işaretler ve en çok sapan sinyalleri açıklar. |
 | 💬 **Yerel LLM özeti** | Ollama veya LM Studio ile Türkçe özet ve "log hakkında soru sor". Yalnızca bulgulara dayanır; uydurma sayıları otomatik işaretler. İsteğe bağlıdır. |
@@ -20,7 +20,7 @@ Mission Planner veya Flight Review ile log incelemek, hangi grafiğe neden bakı
 | 📊 **Raporlar** | Tek dosyalık etkileşimli HTML (çevrimdışı çalışır), PDF, JSON. Bulguya tıklayınca grafik o anı yakınlaştırır. 3B uçuş yolu, FFT spektrumu (ArduPilot batch sampler dahil). |
 | 🖥️ **Arayüzler** | Renkli CLI, Streamlit web arayüzü, FastAPI REST servisi. |
 | ⚖️ **Öncesi / sonrası** | İki uçuşu karşılaştırır (ör. PID ayarı öncesi/sonrası): metrik değişimleri, giderilen/yeni bulgular, parametre farkları. |
-| 🧪 **Simülatör** | 22 etiketli arıza senaryosu üreten dahili uçuş simülatörü. SITL olmadan deneme ve test yapılabilir. |
+| 🧪 **Simülatör** | 24 etiketli arıza senaryosu üreten dahili uçuş simülatörü. SITL olmadan deneme ve test yapılabilir. |
 
 ## Hızlı başlangıç
 
@@ -91,7 +91,7 @@ Her kontrolün ne yaptığı, eşikleri ve neden önemli olduğu [docs/analizler
 
 ## Doğruluk
 
-Simülatörün 22 senaryosu (normal uçuşlar, titreşim (batch sampler FFT dahil), GPS kaybı/glitch, motor zayıflığı, düşük batarya, kötü PID, rüzgâr, GPS aldatma, çarpışma, brownout, pusula paraziti, ağır araç, ağırlık merkezi kayması, uçuşta parametre/görev değişikliği, GCS kaynaklı RTL, akım sensörü yok, güç gürültüsü, yaşlı batarya) hem `.bin` hem `.ulg` formatında her CI çalıştırmasında doğrulanır. Beklenen bulgular bulunur, yasaklı (yanlış alarm) bulgular çıkmaz.
+Simülatörün 24 senaryosu (normal uçuşlar, titreşim (batch sampler FFT dahil), GPS kaybı/glitch, motor zayıflığı, düşük batarya, kötü PID, rüzgâr, GPS aldatma, çarpışma, brownout, pusula paraziti, ağır araç, ağırlık merkezi kayması, uçuşta parametre/görev değişikliği, GCS kaynaklı RTL, akım sensörü yok, güç gürültüsü, yaşlı batarya, ESC aşırı ısınması ve desync) hem `.bin` hem `.ulg` formatında her CI çalıştırmasında doğrulanır. Beklenen bulgular bulunur, yasaklı (yanlış alarm) bulgular çıkmaz.
 
 Kural / ML / hibrit karşılaştırması (`fla ml evaluate`, pencere düzeyinde, sentetik veri):
 
@@ -122,7 +122,7 @@ Yeni bir kontrol eklemek için `src/fla/analyzers/` altına `BaseAnalyzer` alt s
 ## Yol haritası
 
 - [x] ArduPilot + PX4 ayrıştırıcılar, Parquet önbellek
-- [x] 9 sağlık modülü + 3 güvenlik modülü, FFT tabanlı titreşim/salınım
+- [x] 10 sağlık modülü (ESC telemetrisi dahil) + 3 güvenlik modülü, FFT tabanlı titreşim/salınım
 - [x] HTML / PDF / JSON rapor, harita, CLI, Streamlit, FastAPI, Docker
 - [x] ML anomali tespiti ve kural/ML/hibrit değerlendirmesi
 - [x] Yerel LLM özeti + RAG

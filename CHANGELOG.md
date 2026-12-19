@@ -8,7 +8,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [Se
 
 ### Eklendi
 - **Ayrıştırıcılar:** ArduPilot `.bin` (hızlı numpy okuyucu, bozuk/yarım dosyada yeniden senkron), metin `.log`, PX4 `.ulg`; `.tlog` için bilgilendirici hata; Parquet önbellek.
-- **Sağlık analizleri:** titreşim (+FFT ve notch önerisi), batarya, motorlar, GPS, pusula, tutum/PID, EKF, güç, olaylar.
+- **Sağlık analizleri:** titreşim (+FFT ve notch önerisi), batarya, motorlar, ESC telemetrisi, GPS, pusula, tutum/PID, EKF, güç, olaylar.
 - **Güvenlik analizleri:** GPS aldatma belirtileri, komut denetimi, mod değişikliği analizi; ayrı risk seviyesi.
 - **ML:** pencere tabanlı öznitelikler; Isolation Forest, One-Class SVM, autoencoder (sklearn) ve isteğe bağlı LSTM autoencoder (PyTorch); kural/ML/hibrit değerlendirmesi (`fla ml evaluate`).
 - **LLM:** Ollama ve OpenAI uyumlu yerel sunucular, hibrit RAG (TF-IDF + isteğe bağlı bge-m3/nomic gömme), uydurma sayı kontrolü, `fla ask`.
@@ -16,6 +16,6 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [Se
 - **Raporlar:** tek dosyalık çevrimdışı HTML (bulguya tıkla → grafik yakınlaştır), PDF, JSON, folium haritası, 3B uçuş yolu; sürü raporunda animasyonlu tekrar.
 - **Arayüzler:** typer/rich CLI, Streamlit web arayüzü, FastAPI REST servisi, Docker.
 - **Öncesi/sonrası karşılaştırma** (`fla compare`).
-- **Uçuş simülatörü:** 22 etiketli arıza senaryosu (ArduPilot batch sampler dahil), DataFlash ve ULog yazıcıları, `fla demo`, `fla dataset`.
+- **Uçuş simülatörü:** 24 etiketli arıza senaryosu (ArduPilot batch sampler dahil), DataFlash ve ULog yazıcıları, `fla demo`, `fla dataset`.
 - Araç profilleri (`small`, `large`, `liion`), YAML eşik dosyası.
 - 140+ test, %88 kapsam, Windows + Linux CI.

@@ -35,7 +35,7 @@ class Chunk:
     codes: tuple[str, ...]
 
 
-CODE_RE = re.compile(r"\b(?:VIB|BAT|MOT|GPS|MAG|ATT|EKF|PWR|EVT|SEC|ML)_[A-Z_]+\b")
+CODE_RE = re.compile(r"\b(?:VIB|BAT|MOT|ESC|GPS|MAG|ATT|EKF|PWR|EVT|SEC|ML|SWARM)_[A-Z_]+\b")
 
 
 def _split(source: str, text: str) -> list[Chunk]:

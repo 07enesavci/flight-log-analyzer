@@ -52,6 +52,15 @@ motors:
   hover_min_duration_s: 3.0
   yaw_group_imbalance_warn: 0.06   # CW vs CCW grup farkı (bağıl)
 
+esc:
+  temp_warn_c: 85.0            # ESC sıcaklığı (BLHeli_32/AM32 telemetrisi)
+  temp_critical_c: 105.0
+  temp_min_duration_s: 2.0
+  rpm_imbalance_warn: 0.08     # hover'da bir motorun RPM'inin medyandan bağıl sapması
+  rpm_imbalance_critical: 0.15
+  dropout_min_s: 0.3           # havadayken (diğerleri dönerken) 0 RPM süresi
+  err_warn_pct: 10.0           # medyan telemetri hata oranı (%)
+
 gps:
   min_sats_warn: 6
   hdop_warn: 2.0

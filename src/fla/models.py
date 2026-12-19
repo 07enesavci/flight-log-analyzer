@@ -30,6 +30,7 @@ TABLE_FIELDS: tuple[str, ...] = (
     "ctun",
     "imu",
     "imu_batch",
+    "esc",
 )
 
 
@@ -80,6 +81,7 @@ class FlightLog:
     # Yüksek hızlı ivme örnekleri (ArduPilot batch sampler ISBH/ISBD): index örnek zamanı (s);
     # batch (no), acc_x/y/z (m/s²), rate (Hz). FFT için; düşük hızlı IMU kaydını tamamlar.
     imu_batch: pd.DataFrame | None = None
+    esc: pd.DataFrame | None = None  # ESC telemetrisi (uzun biçim): inst, rpm, volt, curr, temp, err
     extra_mags: list[pd.DataFrame] = field(default_factory=list)  # ikinci/üçüncü pusula
     events: list[dict[str, Any]] = field(default_factory=list)  # mod, hata, failsafe, arm...
     messages: list[dict[str, Any]] = field(default_factory=list)  # MSG / log metinleri

@@ -175,6 +175,34 @@ def plot_vibration(log: FlightLog, findings: list[Finding], cfg: dict[str, Any])
     return _finish(fig, "Titreşim (VIBE)", height=420)
 
 
+def plot_esc(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    e = log.esc
+    if e is None or e.empty or "inst" not in e:
+        return None
+    has_temp = "temp" in e and e["temp"].notna().any()
+    has_rpm = "rpm" in e and e["rpm"].notna().any()
+    if not (has_temp or has_rpm):
+        return None
+    rows = int(has_rpm) + int(has_temp)
+    fig = make_subplots(rows=rows, cols=1, shared_xaxes=True, vertical_spacing=0.07)
+    for i, (k, g) in enumerate(e.groupby("inst", sort=True)):
+        r = 1
+        if has_rpm:
+            _line(fig, g["rpm"], f"ESC{int(k) + 1} RPM", PALETTE[i % len(PALETTE)], row=1)
+            r = 2
+        if has_temp:
+            _line(fig, g["temp"], f"ESC{int(k) + 1} °C", PALETTE[i % len(PALETTE)], row=r, dash="dot")
+    if has_temp:
+        c = cfg.get("esc", {})
+        _hline(fig, float(c.get("temp_warn_c", 85)), "uyarı", Severity.WARNING.color, row=rows)
+    _shade(fig, findings, ("ESC_",), "esc")
+    if has_rpm:
+        fig.update_yaxes(title_text="RPM", row=1, col=1)
+    if has_temp:
+        fig.update_yaxes(title_text="°C", row=rows, col=1)
+    return _finish(fig, "ESC telemetrisi (RPM ve sıcaklık)", height=420 if rows == 2 else 320)
+
+
 def plot_imu_fft(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
     from scipy import signal
 
@@ -417,6 +445,7 @@ PLOTS: dict[str, Callable[[FlightLog, list[Finding], dict[str, Any]], go.Figure 
     "imu_fft": plot_imu_fft,
     "battery": plot_battery,
     "motors": plot_motors,
+    "esc": plot_esc,
     "attitude": plot_attitude,
     "gps_quality": plot_gps,
     "compass": plot_compass,
@@ -431,6 +460,7 @@ PLOT_TITLES = {
     "imu_fft": "Titreşim spektrumu",
     "battery": "Batarya",
     "motors": "Motorlar",
+    "esc": "ESC telemetrisi",
     "attitude": "Tutum",
     "gps_quality": "GPS",
     "compass": "Pusula",

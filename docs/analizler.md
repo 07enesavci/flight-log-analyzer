@@ -49,6 +49,17 @@ Seviyeler:
 | `MOT_SATURATION` | Uyarı / Kritik | Uçuşun %2'sinden fazlasında bir motor maks PWM'e 50 µs'den yakın: kontrol payı kalmamış |
 | `MOT_HOVER_THROTTLE_HIGH` | Uyarı | Hover gazı > 0.6 (`hover_throttle_warn`): araç ağır veya güçsüz (itki/ağırlık < 2) |
 
+## ESC telemetrisi (`esc`)
+
+**Veri:** ArduPilot `ESC` mesajı (DShot/BLHeli_32/AM32/KISS telemetrisi: RPM, voltaj, akım, sıcaklık, hata oranı). ESC telemetrisi yoksa modül atlanır.
+
+| Kod | Seviye | Kural |
+|---|---|---|
+| `ESC_TEMP_HIGH` | Uyarı / Kritik | ESC sıcaklığı ≥2 sn boyunca 85 °C (`temp_warn_c`) / 105 °C (`temp_critical_c`) üstünde. Tek ESC diğerlerinden 20 °C'den fazla sıcaksa sorun o motora özgü kabul edilir |
+| `ESC_RPM_IMBALANCE` | Uyarı / Kritik | Hover'da bir motorun ortalama RPM'i medyandan %8 / %15 sapıyor: hasarlı/yanlış pervane veya zorlanan motor |
+| `ESC_RPM_DROPOUT` | Kritik | Havadayken diğer motorlar dönerken bir ESC ≥0.3 sn 0 RPM bildiriyor: desync, motor durması veya telemetri kesintisi |
+| `ESC_TELEM_ERRORS` | Uyarı | Uçuş boyunca medyan telemetri hata oranı > %10 |
+
 ## GPS (`gps`)
 
 | Kod | Seviye | Kural |

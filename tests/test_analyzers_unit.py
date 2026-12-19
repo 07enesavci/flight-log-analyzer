@@ -247,3 +247,40 @@ def test_batch_spectrum_and_fft_from_batches() -> None:
     assert pk is not None and abs(pk["freq"] - 120) < 2.5 and 5 < pk["amplitude"] < 11
     assert batch_spectrum(df.iloc[:40], "acc_z") is None  # çok kısa
     assert batch_spectrum(df, "yok") is None
+
+
+def _esc_table(
+    rpm: dict[int, np.ndarray], temp: float | dict[int, np.ndarray] = 40.0, err: float = 0.5
+) -> pd.DataFrame:
+    parts = []
+    for k, r in rpm.items():
+        tk = temp[k] if isinstance(temp, dict) else np.full(len(T), temp)
+        parts.append(
+            pd.DataFrame({"inst": k, "rpm": r, "volt": 16.0, "curr": 4.0, "temp": tk, "err": err}, index=T)
+        )
+    df = pd.concat(parts).sort_index(kind="stable")
+    df.index.name = "t"
+    return df
+
+
+def test_esc_rpm_imbalance_and_errors() -> None:
+    air = (T > 12) & (T < 88)
+    base = np.where(air, 6000.0, 0.0)
+    esc = _esc_table({0: base, 1: base * 1.01, 2: base * 1.18, 3: base * 0.99}, err=14.0)
+    fs = _run("esc", _base_log(esc=esc))
+    codes = _codes(fs)
+    assert {"ESC_RPM_IMBALANCE", "ESC_TELEM_ERRORS"} <= codes
+    imb = next(f for f in fs if f.code == "ESC_RPM_IMBALANCE")
+    assert imb.metrics["esc"] == 3 and imb.severity is Severity.CRITICAL and "yüksek" in imb.title
+    # dengeli motorlar, düşük hata: bulgu yok; iniş sonrası herkes 0 RPM: desync sayılmaz
+    calm = _esc_table(dict.fromkeys(range(4), base))
+    assert _run("esc", _base_log(esc=calm)) == []
+
+
+def test_esc_temperature_single_hot_motor() -> None:
+    temps = {k: np.full(len(T), 45.0) for k in range(4)}
+    temps[1] = np.where(T > 40, 95.0, 45.0)
+    air = (T > 12) & (T < 88)
+    esc = _esc_table({k: np.where(air, 6000.0, 0.0) for k in range(4)}, temp=temps)
+    f = next(x for x in _run("esc", _base_log(esc=esc)) if x.code == "ESC_TEMP_HIGH")
+    assert f.severity is Severity.WARNING and f.metrics["esc"] == 2 and "bu ESC/motora özgü" in f.description

@@ -85,6 +85,7 @@ class SimConfig:
     batch_rate: float = 0.0  # >0: ArduPilot batch sampler (ISBH/ISBD) bu hızda ivme örnekleri yazar
     batch_len: int = 1024  # batch başına örnek
     batch_every_s: float = 2.0  # batch aralığı (s)
+    esc_telemetry: bool = False  # DShot/BLHeli ESC telemetrisi (ESC mesajı: RPM, sıcaklık, akım, hata)
     cells: int = 4
     capacity_mah: float = 5000.0
     start_soc: float = 0.98
@@ -640,6 +641,16 @@ def _simulate(cfg: SimConfig, land_at: float | None) -> SimFlight:
             commands.append(
                 {"t": 1.0, "CNum": i, "CId": 16, "north": wn_, "east": we_, "Alt": cfg.target_alt, "CTot": 7}
             )
+    for kind in ("esc_overheat", "esc_desync"):
+        fe = cfg.fault(kind)
+        if fe is not None:
+            labels.append(
+                {
+                    "kind": kind,
+                    "t_start": fe.t_start,
+                    "t_end": fe.t_end or (fe.t_start + 1.5 if kind == "esc_desync" else t_end),
+                }
+            )
     fmis = cfg.fault("mission_change")
     if fmis is not None:
         commands.append(
@@ -931,6 +942,8 @@ def write_bin(sim: SimFlight, path: str, truncate_bytes: int | None = None) -> s
          "AccX": sim.imu["acc_x"], "AccY": sim.imu["acc_y"], "AccZ": sim.imu["acc_z"], "T": 40.0,
          "GH": 1, "AH": 1},
     )  # fmt: skip
+    if cfg.esc_telemetry:
+        _write_esc(w, sim, us)
     batch = sim.meta.get("batch")
     if batch is not None:
         # ArduPilot AP_InertialSensor batch sampler: ISBH başlık + smp_cnt/32 adet ISBD (int16 × mul)
@@ -959,6 +972,51 @@ def write_bin(sim: SimFlight, path: str, truncate_bytes: int | None = None) -> s
         truncate_bytes = 37 if sim.truncated else 0
     w.write(path, truncate_bytes=truncate_bytes)
     return path
+
+
+def _write_esc(w: Any, sim: SimFlight, us: Any) -> None:
+    """ESC telemetrisi (ArduPilot AP_ESC_Telem 'ESC' mesajı), 10 Hz, motor başına.
+
+    RPM motor komutuyla orantılıdır; sıcaklık motor akımıyla birinci dereceden ısınır.
+    Arızalar: ``esc_overheat`` (motor ``params.motor`` sıcaklığı ``magnitude`` °C'ye tırmanır),
+    ``esc_desync`` (aralık boyunca o motorun RPM'i 0 ve hata oranı yüksek).
+    """
+    cfg, d = sim.cfg, sim.data
+    rng = np.random.default_rng(cfg.seed + 7919)
+    w.add_format("ESC", "QBffffcfcf", "TimeUS,Instance,RPM,RawRPM,Volt,Curr,Temp,CTot,MotTemp,Err")
+    i10 = _decimate(sim, 10.0)
+    t = sim.t[i10]
+    armed = d["armed"][i10] > 0.5
+    thr_m = np.clip((d["pwm"][i10] - 1000.0) / 1000.0, 0.0, 1.0)  # (n, 4)
+    tot = np.maximum(d["current"][i10], 0.0)
+    share = thr_m**1.5 / np.maximum((thr_m**1.5).sum(axis=1, keepdims=True), 1e-6)
+    hot = cfg.fault("esc_overheat")
+    desync = cfg.fault("esc_desync")
+    dt = 0.1
+    for k in range(thr_m.shape[1]):
+        rpm = np.where(armed, 1200.0 + 9800.0 * thr_m[:, k], 0.0) * (1 + rng.normal(0, 0.01, len(t)))
+        curr = tot * share[:, k]
+        temp = np.empty(len(t))
+        temp_c = 28.0
+        target_hot = None
+        if hot is not None and int(hot.params.get("motor", 1)) - 1 == k:
+            target_hot = float(hot.magnitude)
+        for i in range(len(t)):
+            target = 28.0 + 2.2 * curr[i]
+            if target_hot is not None and t[i] >= hot.t_start:  # type: ignore[union-attr]
+                target = target_hot
+            temp_c += (target - temp_c) * dt / 25.0  # ~25 s zaman sabiti
+            temp[i] = temp_c
+        err = np.abs(rng.normal(0.3, 0.2, len(t)))
+        if desync is not None and int(desync.params.get("motor", 1)) - 1 == k:
+            m = (t >= desync.t_start) & (t <= (desync.t_end or desync.t_start + 1.5))
+            rpm = np.where(m, 0.0, rpm)
+            err = np.where(m, 60.0, err)
+        w.add_records(
+            "ESC",
+            {"TimeUS": us(t) + 50 * k, "Instance": k, "RPM": rpm, "RawRPM": rpm, "Volt": d["voltage"][i10],
+             "Curr": curr, "Temp": temp, "CTot": np.cumsum(curr) * dt / 3.6, "MotTemp": temp - 5.0, "Err": err},
+        )  # fmt: skip
 
 
 def labels_to_mask(labels: list[dict[str, Any]], t: np.ndarray, kinds: set[str] | None = None) -> np.ndarray:

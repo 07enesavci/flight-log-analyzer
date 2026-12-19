@@ -20,6 +20,7 @@ HEALTH_ALARMS = {
     "GPS_FIX_LOST", "GPS_JUMP", "GPS_LOW_SATS", "GPS_HIGH_HDOP", "MOT_IMBALANCE", "MOT_SATURATION",
     "ATT_OSCILLATION", "ATT_TRACKING_ERROR", "EKF_INNOVATION_HIGH", "PWR_VCC_RANGE", "PWR_BROWNOUT",
     "EVT_FAILSAFE", "EVT_CRASH", "EVT_LOG_TRUNCATED", "MAG_CURRENT_CORRELATION", "MAG_FIELD_VARIATION",
+    "ESC_TEMP_HIGH", "ESC_RPM_IMBALANCE", "ESC_RPM_DROPOUT", "ESC_TELEM_ERRORS",
 }  # fmt: skip
 
 
@@ -60,7 +61,7 @@ def _square(seed: int, **kw: object) -> SimConfig:
 
 SCENARIOS: list[Scenario] = [
     Scenario(1, "normal_hover", "Normal hover", lambda s: _hover(s), expected=set(), forbidden=HEALTH_ALARMS),
-    Scenario(2, "normal_mission", "Normal görev (kare rota)", lambda s: _square(s), expected=set(),
+    Scenario(2, "normal_mission", "Normal görev (kare rota, ESC telemetrili)", lambda s: _square(s, esc_telemetry=True), expected=set(),
              forbidden=HEALTH_ALARMS),
     Scenario(3, "high_vibration", "Yüksek titreşim", lambda s: _hover(
         s, faults=[Fault("vibration", t_start=20.0, t_end=60.0, magnitude=68.0, params={"freq_hz": 62.0})]),
@@ -127,6 +128,14 @@ SCENARIOS: list[Scenario] = [
         ardupilot_only={"VIB_FFT_PEAK"}),
     Scenario(22, "aged_battery", "Yaşlı batarya (yüksek iç direnç)", lambda s: _square(s, cell_res_ohm=0.02),
              expected={"BAT_SAG"}, forbidden={"GPS_FIX_LOST", "VIB_HIGH_Z", "MOT_IMBALANCE"}),
+    Scenario(23, "esc_overheat", "ESC aşırı ısınması", lambda s: _hover(
+        s, esc_telemetry=True, faults=[Fault("esc_overheat", t_start=15.0, magnitude=112.0, params={"motor": 3})]),
+        expected={"ESC_TEMP_HIGH"}, forbidden={"ESC_RPM_DROPOUT", "ESC_RPM_IMBALANCE", "GPS_FIX_LOST"},
+        ardupilot_only={"ESC_TEMP_HIGH"}),
+    Scenario(24, "esc_desync", "ESC senkron kaybı (desync)", lambda s: _hover(
+        s, esc_telemetry=True, faults=[Fault("esc_desync", t_start=40.0, t_end=41.2, params={"motor": 2})]),
+        expected={"ESC_RPM_DROPOUT"}, forbidden={"ESC_TEMP_HIGH", "ESC_TELEM_ERRORS", "GPS_FIX_LOST"},
+        ardupilot_only={"ESC_RPM_DROPOUT"}),
 ]  # fmt: skip
 
 SCENARIOS_BY_NAME = {s.name: s for s in SCENARIOS}

@@ -36,7 +36,7 @@ GPS_LEAP_SECONDS = 18
 NEEDED_TYPES = [
     "VIBE", "BAT", "CURR", "GPS", "ATT", "RCOU", "RCIN", "MAG", "MAG2", "MAG3", "XKF4", "NKF4", "POWR",
     "BARO", "CTUN", "IMU", "IMU2", "IMU3", "MODE", "ERR", "EV", "ARM", "MSG", "PARM", "CMD", "MAVC", "VER",
-    "ISBH", "ISBD",
+    "ISBH", "ISBD", "ESC",
 ]  # fmt: skip
 
 VEHICLE_PATTERNS = [
@@ -222,6 +222,28 @@ def _imu_batch(src: _Source, t0: float, max_batches: int = 600) -> pd.DataFrame 
          "rate": np.concatenate(rs)},
         index=pd.Index(np.concatenate(ts), name="t"),
     )  # fmt: skip
+
+
+def _esc(src: _Source, t0: float) -> pd.DataFrame | None:
+    """ESC telemetrisi (uzun biçim). Her motor aynı zaman damgasıyla yazılabildiği için
+    ``_build`` (yinelenen zamanları siler) yerine doğrudan kurulur."""
+    esc = src.get("ESC")
+    if esc is None or esc.empty:
+        return None
+    inst_col = next((c for c in ("Instance", "I", "Inst") if c in esc.columns), None)
+    t = _time_s(esc)
+    if inst_col is None or t is None:
+        return None
+    cols = {
+        k: pd.to_numeric(esc[v], errors="coerce").to_numpy(dtype=np.float64)
+        for k, v in (("rpm", "RPM"), ("volt", "Volt"), ("curr", "Curr"), ("temp", "Temp"), ("err", "Err"))
+        if v in esc.columns
+    }
+    if "rpm" not in cols and "temp" not in cols:
+        return None
+    df = pd.DataFrame({"inst": pd.to_numeric(esc[inst_col], errors="coerce").fillna(0).astype(int), **cols})
+    df.index = pd.Index(t - t0, name="t")
+    return df.sort_index(kind="stable")
 
 
 def _gps_to_utc(week: float, ms: float) -> pd.Timestamp:
@@ -457,6 +479,7 @@ def parse_ardupilot(path: str | Path, keep_raw: bool = False) -> FlightLog:
             t0,
         )  # fmt: skip
     flight.imu_batch = _imu_batch(src, t0)
+    flight.esc = _esc(src, t0)
 
     # ---------------------------------------------------------------- olaylar
     flight.events = _events(src, t0, vehicle)

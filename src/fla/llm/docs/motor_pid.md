@@ -17,3 +17,15 @@ Tutum veya açısal hızda belirli frekansta (genellikle 5-20 Hz) süren salın�
 
 ## Ani tutum değişimi (ATT_SUDDEN_JUMP)
 Kısa sürede çok büyük tutum değişimi çarpışma, pervane kopması veya motor durmasının işareti olabilir.
+
+## ESC aşırı ısınması (ESC_TEMP_HIGH)
+
+DShot/BLHeli_32/AM32 ESC'ler telemetriyle sıcaklık bildirir. 85 °C üstü uyarı, 105 °C üstü kritik kabul edilir; çoğu ESC 110-140 °C civarında termal korumaya girip motoru yavaşlatır ve araç aniden itki kaybeder. Tek bir ESC'nin diğerlerinden 20 °C'den fazla sıcak olması o motora özgü bir soruna işaret eder: sürtünen yatak, hasarlı veya büyük pervane, sargı kısa devresi ya da ESC'nin hava akışı almaması. Tüm ESC'ler sıcaksa araç ağırdır veya pervane-motor-ESC eşleşmesi zorlayıcıdır.
+
+## ESC RPM dengesizliği (ESC_RPM_IMBALANCE)
+
+Hover'da tüm motorların yaklaşık aynı itkiyi üretmesi gerekir. Bir motorun RPM'i medyandan %8'den fazla sapıyorsa o motor/pervane çiftinin verimi farklıdır. Yüksek RPM genellikle hasarlı, kırık uçlu veya küçük/düşük adımlı pervane; düşük RPM büyük/yüksek adımlı pervane veya zorlanan motor demektir. PWM tabanlı MOT_IMBALANCE kontrolünden farkı, ağırlık merkezi kaymasından çok pervane/motor sorununu ayırt etmesidir.
+
+## ESC senkron kaybı (ESC_RPM_DROPOUT)
+
+Havadayken diğer motorlar dönerken bir ESC'nin 0 RPM bildirmesi desync (senkron kaybı), anlık motor durması veya telemetri kesintisidir. Aynı anda tutum bozulması veya irtifa kaybı varsa gerçek motor durmasıdır. BLHeli ayarlarında motor timing ve demag compensation yükseltilebilir, ESC firmware'i güncellenmeli, motor-ESC kabloları ve lehimler kontrol edilmelidir. RPM tabanlı harmonik notch (INS_HNTCH_MODE=3) ESC telemetrisi güvenilir olduğunda en iyi sonucu verir; telemetri hata oranı yüksekse (ESC_TELEM_ERRORS) gaz tabanlı moda (1) dönülmelidir.
