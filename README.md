@@ -20,7 +20,7 @@ Mission Planner veya Flight Review ile log incelemek, hangi grafiğe neden bakı
 | 📊 **Raporlar** | Tek dosyalık etkileşimli HTML (çevrimdışı çalışır), PDF, JSON. Bulguya tıklayınca grafik o anı yakınlaştırır. |
 | 🖥️ **Arayüzler** | Renkli CLI, Streamlit web arayüzü, FastAPI REST servisi. |
 | ⚖️ **Öncesi / sonrası** | İki uçuşu karşılaştırır (ör. PID ayarı öncesi/sonrası): metrik değişimleri, giderilen/yeni bulgular, parametre farkları. |
-| 🧪 **Simülatör** | 20 etiketli arıza senaryosu üreten dahili uçuş simülatörü. SITL olmadan deneme ve test yapılabilir. |
+| 🧪 **Simülatör** | 22 etiketli arıza senaryosu üreten dahili uçuş simülatörü. SITL olmadan deneme ve test yapılabilir. |
 
 ## Hızlı başlangıç
 
@@ -91,7 +91,7 @@ Her kontrolün ne yaptığı, eşikleri ve neden önemli olduğu [docs/analizler
 
 ## Doğruluk
 
-Simülatörün 20 senaryosu (normal uçuşlar, titreşim, GPS kaybı/glitch, motor zayıflığı, düşük batarya, kötü PID, rüzgâr, GPS aldatma, çarpışma, brownout, pusula paraziti, ağır araç, ağırlık merkezi kayması, uçuşta parametre/görev değişikliği, GCS kaynaklı RTL, akım sensörü yok, güç gürültüsü) hem `.bin` hem `.ulg` formatında her CI çalıştırmasında doğrulanır. Beklenen bulgular bulunur, yasaklı (yanlış alarm) bulgular çıkmaz.
+Simülatörün 22 senaryosu (normal uçuşlar, titreşim (batch sampler FFT dahil), GPS kaybı/glitch, motor zayıflığı, düşük batarya, kötü PID, rüzgâr, GPS aldatma, çarpışma, brownout, pusula paraziti, ağır araç, ağırlık merkezi kayması, uçuşta parametre/görev değişikliği, GCS kaynaklı RTL, akım sensörü yok, güç gürültüsü, yaşlı batarya) hem `.bin` hem `.ulg` formatında her CI çalıştırmasında doğrulanır. Beklenen bulgular bulunur, yasaklı (yanlış alarm) bulgular çıkmaz.
 
 Kural / ML / hibrit karşılaştırması (`fla ml evaluate`, pencere düzeyinde, sentetik veri):
 

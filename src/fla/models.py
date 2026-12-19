@@ -29,6 +29,7 @@ TABLE_FIELDS: tuple[str, ...] = (
     "rcin",
     "ctun",
     "imu",
+    "imu_batch",
 )
 
 
@@ -76,6 +77,9 @@ class FlightLog:
     rcin: pd.DataFrame | None = None  # c1..cN (PWM)
     ctun: pd.DataFrame | None = None  # thr_out (0-1), alt, des_alt, climb_rate
     imu: pd.DataFrame | None = None  # acc_x/y/z (m/s²), gyr_x/y/z (rad/s)
+    # Yüksek hızlı ivme örnekleri (ArduPilot batch sampler ISBH/ISBD): index örnek zamanı (s);
+    # batch (no), acc_x/y/z (m/s²), rate (Hz). FFT için; düşük hızlı IMU kaydını tamamlar.
+    imu_batch: pd.DataFrame | None = None
     extra_mags: list[pd.DataFrame] = field(default_factory=list)  # ikinci/üçüncü pusula
     events: list[dict[str, Any]] = field(default_factory=list)  # mod, hata, failsafe, arm...
     messages: list[dict[str, Any]] = field(default_factory=list)  # MSG / log metinleri

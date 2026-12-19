@@ -14,7 +14,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from fla.analyzers.util import altitude_series, dominant_peak, sample_rate
+from fla.analyzers.util import altitude_series, batch_spectrum, dominant_peak, peak_in_spectrum, sample_rate
 from fla.models import AnalysisResult, Finding, FlightLog, Severity
 
 MAX_POINTS = 4000
@@ -178,27 +178,42 @@ def plot_vibration(log: FlightLog, findings: list[Finding], cfg: dict[str, Any])
 def plot_imu_fft(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
     from scipy import signal
 
-    imu = log.imu
-    if imu is None or len(imu) < 256:
-        return None
-    fs = sample_rate(imu.index)
-    if fs < 40:
-        return None
+    fmin = float(cfg.get("vibration", {}).get("fft_min_freq_hz", 20))
     fig = go.Figure()
-    for i, col in enumerate(("acc_x", "acc_y", "acc_z")):
-        if col not in imu:
-            continue
-        x = imu[col].to_numpy(dtype=float)
-        x = x[np.isfinite(x)]
-        f, p = signal.welch(signal.detrend(x), fs=fs, nperseg=min(len(x), 1024))
-        fig.add_trace(go.Scatter(x=f, y=p, name=col.replace("acc_", "İvme "), line={"color": PALETTE[i]}))
-    pk = dominant_peak(imu["acc_z"].to_numpy(dtype=float), fs, float(cfg.get("vibration", {}).get(
-        "fft_min_freq_hz", 20)), fs / 2) if "acc_z" in imu else None  # fmt: skip
+    pk = None
+    batch = log.imu_batch
+    sp_z = (
+        batch_spectrum(batch, "acc_z", scaling="density") if batch is not None and len(batch) >= 256 else None
+    )
+    if sp_z is not None and sp_z[2] >= 40:
+        fs, src = sp_z[2], "batch sampler"
+        for i, col in enumerate(("acc_x", "acc_y", "acc_z")):
+            sp = sp_z if col == "acc_z" else batch_spectrum(batch, col, scaling="density")
+            if sp is not None:
+                fig.add_trace(go.Scatter(x=sp[0], y=sp[1], name=col.replace("acc_", "İvme "),
+                                         line={"color": PALETTE[i]}))  # fmt: skip
+        spz = batch_spectrum(batch, "acc_z")
+        pk = peak_in_spectrum(spz[0], spz[1], fmin, fs / 2 * 0.98) if spz is not None else None
+    else:
+        imu = log.imu
+        if imu is None or len(imu) < 256:
+            return None
+        fs, src = sample_rate(imu.index), "IMU"
+        if fs < 40:
+            return None
+        for i, col in enumerate(("acc_x", "acc_y", "acc_z")):
+            if col not in imu:
+                continue
+            x = imu[col].to_numpy(dtype=float)
+            x = x[np.isfinite(x)]
+            f, p = signal.welch(signal.detrend(x), fs=fs, nperseg=min(len(x), 1024))
+            fig.add_trace(go.Scatter(x=f, y=p, name=col.replace("acc_", "İvme "), line={"color": PALETTE[i]}))
+        pk = dominant_peak(imu["acc_z"].to_numpy(dtype=float), fs, fmin, fs / 2) if "acc_z" in imu else None
     if pk:
         fig.add_vline(x=pk["freq"], line_dash="dot", line_color="#d62728",
                       annotation_text=f"{pk['freq']:.0f} Hz", annotation_font_size=10)  # fmt: skip
     fig.update_yaxes(type="log", title_text="Güç yoğunluğu")
-    _finish(fig, f"IMU ivme spektrumu (FFT, {fs:.0f} Hz örnekleme)")
+    _finish(fig, f"İvme spektrumu (FFT, {src}, {fs:.0f} Hz örnekleme)")
     fig.update_xaxes(title_text="Frekans (Hz)")
     fig.update_layout(hovermode="closest")
     return fig

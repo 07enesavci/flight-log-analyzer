@@ -223,3 +223,27 @@ def test_sort_findings_order() -> None:
     ]
     assert [f.code for f in sort_findings(fs)][:2] == ["C", "B"]
     assert sort_findings(fs)[-1].code == "A"
+
+
+def test_batch_spectrum_and_fft_from_batches() -> None:
+    import pandas as pd
+
+    from fla.analyzers.util import batch_spectrum, peak_in_spectrum
+
+    rate, L = 1000.0, 512
+    rng = np.random.default_rng(1)
+    parts, idx = [], []
+    for b in range(6):
+        t = 10 + b * 2 + np.arange(L) / rate
+        z = 8 * np.sin(2 * np.pi * 120 * t) + rng.normal(0, 0.5, L)
+        r = rate if b < 5 else 500.0  # farklı hızdaki batch karıştırılmaz
+        parts.append(pd.DataFrame({"batch": b, "acc_x": 0.0, "acc_y": 0.0, "acc_z": z, "rate": r}))
+        idx.append(t)
+    df = pd.concat(parts)
+    df.index = pd.Index(np.concatenate(idx), name="t")
+    sp = batch_spectrum(df, "acc_z")
+    assert sp is not None and sp[2] == rate
+    pk = peak_in_spectrum(sp[0], sp[1], 20, 490)
+    assert pk is not None and abs(pk["freq"] - 120) < 2.5 and 5 < pk["amplitude"] < 11
+    assert batch_spectrum(df.iloc[:40], "acc_z") is None  # çok kısa
+    assert batch_spectrum(df, "yok") is None

@@ -7,7 +7,15 @@ from typing import Any
 import numpy as np
 
 from fla.analyzers.base import BaseAnalyzer
-from fla.analyzers.util import airborne_part, dominant_peak, fmt_intervals, runs, sample_rate
+from fla.analyzers.util import (
+    airborne_part,
+    batch_spectrum,
+    dominant_peak,
+    fmt_intervals,
+    peak_in_spectrum,
+    runs,
+    sample_rate,
+)
 from fla.models import Finding, FlightLog, Severity
 
 AXIS_TR = {"x": "X (ileri-geri)", "y": "Y (sağ-sol)", "z": "Z (dikey)"}
@@ -138,20 +146,33 @@ class VibrationAnalyzer(BaseAnalyzer):
         return out
 
     def _fft(self, log: FlightLog, cfg: dict[str, Any], c: dict[str, Any], high: bool) -> list[Finding]:
-        imu = airborne_part(log.imu, log, cfg, fallback_all=False)
-        if imu is None or len(imu) < 256:
-            return []
-        fs = sample_rate(imu.index)
         fmin = float(c.get("fft_min_freq_hz", 20.0))
-        if fs < 2.2 * fmin:
-            return []
-        best = None
-        for col in ("acc_z", "acc_x", "acc_y"):
-            if col not in imu:
-                continue
-            pk = dominant_peak(imu[col].to_numpy(dtype=float), fs, fmin, fs / 2)
-            if pk and (best is None or pk["amplitude"] > best[1]["amplitude"]):
-                best = (col, pk)
+        best: tuple[str, dict[str, float]] | None = None
+        source, fs = "", 0.0
+        # 1) Batch sampler (ISBH/ISBD): yüksek hızlı, gerçek loglarda FFT için asıl kaynak
+        batch = airborne_part(log.imu_batch, log, cfg, fallback_all=False)
+        if batch is not None and len(batch) >= 256:
+            for col in ("acc_z", "acc_x", "acc_y"):
+                sp = batch_spectrum(batch, col)
+                if sp is None or sp[2] < 2.2 * fmin:
+                    continue
+                pk = peak_in_spectrum(sp[0], sp[1], fmin, sp[2] / 2 * 0.98)
+                if pk and (best is None or pk["amplitude"] > best[1]["amplitude"]):
+                    best, source, fs = (col, pk), "batch sampler (ISBD) ivme verisinin", sp[2]
+        # 2) IMU mesajı: yalnızca kayıt hızı yeterliyse (Nyquist > fft_min_freq_hz)
+        if best is None:
+            imu = airborne_part(log.imu, log, cfg, fallback_all=False)
+            if imu is None or len(imu) < 256:
+                return []
+            fs = sample_rate(imu.index)
+            if fs < 2.2 * fmin:
+                return []
+            for col in ("acc_z", "acc_x", "acc_y"):
+                if col not in imu:
+                    continue
+                pk = dominant_peak(imu[col].to_numpy(dtype=float), fs, fmin, fs / 2)
+                if pk and (best is None or pk["amplitude"] > best[1]["amplitude"]):
+                    best, source = (col, pk), "Ham IMU verisinin"
         if best is None:
             return []
         col, pk = best
@@ -180,10 +201,16 @@ class VibrationAnalyzer(BaseAnalyzer):
                 "VIB_FFT_PEAK",
                 Severity.WARNING if high else Severity.INFO,
                 f"Titreşim spektrumunda {freq:.0f} Hz baskın tepe",
-                f"Ham IMU verisinin ({col}, {fs:.0f} Hz) frekans analizinde {freq:.1f} Hz'de baskın tepe "
+                f"{source} ({col}, {fs:.0f} Hz) frekans analizinde {freq:.1f} Hz'de baskın tepe "
                 f"bulundu (tepe/medyan oranı {pk['ratio']:.0f}, genlik ≈{pk['amplitude']:.1f} m/s²).",
                 rec,
-                metrics={"fft_peak_hz": freq, "fft_peak_ratio": pk["ratio"], "fft_peak_amp": pk["amplitude"]},
+                metrics={
+                    "fft_peak_hz": freq,
+                    "fft_peak_ratio": pk["ratio"],
+                    "fft_peak_amp": pk["amplitude"],
+                    "fft_sample_rate_hz": fs,
+                    "fft_source": "batch" if source.startswith("batch") else "imu",
+                },
                 plot_hint=["imu_fft"],
             )
         ]

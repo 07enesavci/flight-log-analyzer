@@ -229,3 +229,82 @@ def test_px4_corrupted(tmp_path: Path, ulg_logs: dict[str, Path]) -> None:
     bad.write_bytes(data[:16] + b"\xff" * 64)
     with pytest.raises((PX4ParseError, ValueError)):
         load_log(bad, use_cache=False)
+
+
+# ---------------------------------------------------------------------- batch sampler (ISBH/ISBD)
+def test_batch_sampler_roundtrip(tmp_path: Path) -> None:
+    from fla.parsers.ardupilot import _frames_via_pymavlink
+    from fla.sim.scenarios import get_scenario
+
+    sc = get_scenario("vibration_batch")
+    sim = sc.simulate(0)
+    p = sc.write(tmp_path, seed=0)
+    lg = load_log(p, use_cache=False)
+    b = lg.imu_batch
+    assert b is not None and list(b.columns) == ["batch", "acc_x", "acc_y", "acc_z", "rate"]
+    ref = sim.meta["batch"]["acc"]  # (nb, L, 3) m/s²
+    assert b["batch"].nunique() == len(ref)
+    first = b[b["batch"] == 0]
+    assert len(first) == ref.shape[1] and float(first["rate"].iloc[0]) == 1000.0
+    # int16 × mul nicemleme hatası ≤ 0.5/208 m/s²
+    np.testing.assert_allclose(first["acc_z"].to_numpy(), ref[0, :, 2], atol=0.5 / 208 + 1e-6)
+    dt = np.diff(first.index.to_numpy())
+    np.testing.assert_allclose(dt, 1e-3, rtol=1e-6)
+    # pymavlink aynı ISBD dizilerini okumalı
+    fast = read_dataflash(p).get("ISBD")
+    pm = _frames_via_pymavlink(str(p), ["ISBD"])["ISBD"]
+    assert fast is not None and len(fast) == len(pm)
+    np.testing.assert_array_equal(np.asarray(fast["z"].iat[5]), np.asarray(pm["z"].iat[5]))
+
+
+def _batch_log(
+    path: Path, batches: list[tuple[int, int, np.ndarray]], seqs: list[list[int]] | None = None
+) -> Path:
+    """(N, header_time_us, samples(cnt,3) m/s²) listesinden küçük bir batch sampler logu yazar."""
+    from fla.sim.dataflash_writer import DataFlashWriter
+
+    w = standard_writer(["PARM", "ATT"])
+    w.add_records("ATT", {"TimeUS": np.arange(0, 3_000_000, 100_000) + 1_000_000, "Roll": 0.0})
+    assert isinstance(w, DataFlashWriter)
+    w.add_format("ISBH", "QHBBHHQf", "TimeUS,N,type,instance,mul,smp_cnt,SampleUS,smp_rate")
+    w.add_format("ISBD", "QHHaaa", "TimeUS,N,seqno,x,y,z")
+    for j, (n, t_us, acc) in enumerate(batches):
+        cnt = len(acc)
+        w.add_records("ISBH", {"TimeUS": t_us, "N": n, "type": 0, "instance": 0, "mul": 100, "smp_cnt": cnt,
+                               "SampleUS": t_us - 100_000, "smp_rate": 1000.0}, n=1)  # fmt: skip
+        q = np.round(acc * 100).astype(np.int16).reshape(cnt // 32, 32, 3)
+        order = seqs[j] if seqs else list(range(cnt // 32))
+        for s in order:
+            w.add_records("ISBD", {"TimeUS": t_us + 10 * (s + 1), "N": n, "seqno": s, "x": q[s, :, 0][None],
+                                   "y": q[s, :, 1][None], "z": q[s, :, 2][None]}, n=1)  # fmt: skip
+    w.write(path)
+    return path
+
+
+def test_batch_sampler_repeated_n_and_bad_batches(tmp_path: Path) -> None:
+    rng = np.random.default_rng(0)
+    a = rng.normal(0, 1, (128, 3))
+    b = rng.normal(5, 1, (128, 3))
+    short = rng.normal(0, 1, (32, 3))  # < 64 örnek: atlanır
+    # aynı N (7) iki farklı zamanda: her başlık kendinden sonraki satırları almalı; ISBD sırası karışık
+    p = _batch_log(tmp_path / "b.bin", [(7, 1_500_000, a), (7, 2_500_000, b), (9, 3_000_000, short)],
+                   seqs=[[3, 1, 0, 2], [0, 1, 2, 3], [0]])  # fmt: skip
+    df = load_log(p, use_cache=False).imu_batch
+    assert df is not None and sorted(df["batch"].unique()) == [0, 1]
+    np.testing.assert_allclose(df[df["batch"] == 0]["acc_x"].to_numpy(), a[:, 0], atol=0.006)
+    np.testing.assert_allclose(df[df["batch"] == 1]["acc_y"].to_numpy(), b[:, 1], atol=0.006)
+
+
+def test_batch_sampler_missing_parts(tmp_path: Path) -> None:
+    from fla.sim.dataflash_writer import DataFlashWriter
+
+    # yalnızca başlık var, veri yok → tablo yok, analiz yine çalışır
+    w = standard_writer(["PARM", "ATT"])
+    assert isinstance(w, DataFlashWriter)
+    w.add_records("ATT", {"TimeUS": np.arange(0, 2_000_000, 100_000) + 1_000_000, "Roll": 0.0})
+    w.add_format("ISBH", "QHBBHHQf", "TimeUS,N,type,instance,mul,smp_cnt,SampleUS,smp_rate")
+    w.add_records("ISBH", {"TimeUS": 1_500_000, "N": 1, "type": 0, "instance": 0, "mul": 100, "smp_cnt": 1024,
+                           "SampleUS": 1_400_000, "smp_rate": 1000.0}, n=1)  # fmt: skip
+    p = tmp_path / "h.bin"
+    w.write(p)
+    assert load_log(p, use_cache=False).imu_batch is None

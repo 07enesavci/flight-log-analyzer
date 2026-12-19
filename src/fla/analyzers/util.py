@@ -203,9 +203,13 @@ def dominant_peak(x: np.ndarray, fs: float, fmin: float, fmax: float) -> dict[st
     x = x[np.isfinite(x)]
     if len(x) < 64 or fs <= 2 * fmin:
         return None
-    fmax = min(fmax, fs / 2 * 0.98)
     nper = int(min(len(x), max(64, 2 ** int(np.log2(fs * 4)))))
     f, p = signal.welch(signal.detrend(x), fs=fs, nperseg=nper, scaling="spectrum")
+    return peak_in_spectrum(f, p, fmin, min(fmax, fs / 2 * 0.98))
+
+
+def peak_in_spectrum(f: np.ndarray, p: np.ndarray, fmin: float, fmax: float) -> dict[str, float] | None:
+    """'spectrum' ölçekli güç spektrumunda [fmin, fmax] aralığındaki baskın tepe."""
     band = (f >= fmin) & (f <= fmax)
     if band.sum() < 3:
         return None
@@ -215,6 +219,46 @@ def dominant_peak(x: np.ndarray, fs: float, fmin: float, fmax: float) -> dict[st
     # 'spectrum' ölçeklemede tepe gücü ≈ A²/2 (pencere etkisiyle kabaca)
     amp = math.sqrt(2.0 * float(pb[max(0, i - 1) : i + 2].sum()))
     return {"freq": float(fb[i]), "ratio": float(pb[i] / med), "amplitude": amp}
+
+
+def batch_spectrum(
+    df: pd.DataFrame, col: str, max_nper: int = 1024, scaling: str = "spectrum"
+) -> tuple[np.ndarray, np.ndarray, float] | None:
+    """Batch sampler kesitlerinin ortalama Welch spektrumu: ``(f, p, fs)``.
+
+    Her batch ayrı ayrı (kendi içinde sürekli olduğu için) analiz edilir ve spektrumlar
+    ortalanır. Örnekleme hızı ilk geçerli batch'ten farklı olanlar karıştırılmaz.
+    """
+    if df is None or df.empty or col not in df or "batch" not in df or "rate" not in df:
+        return None
+    specs: list[np.ndarray] = []
+    f_ref: np.ndarray | None = None
+    fs_ref = 0.0
+    batches = df["batch"].to_numpy()
+    vals = df[col].to_numpy(dtype=float)
+    rates = df["rate"].to_numpy(dtype=float)
+    cuts = np.flatnonzero(np.diff(batches)) + 1
+    for seg in np.split(np.arange(len(df)), cuts):
+        if len(seg) < 64:
+            continue
+        x = vals[seg]
+        fs = float(rates[seg[0]])
+        if not np.isfinite(fs) or fs <= 0 or not np.isfinite(x).all():
+            continue
+        if f_ref is None:
+            fs_ref = fs
+        elif abs(fs - fs_ref) > 0.01 * fs_ref:
+            continue
+        nper = int(min(len(x), max_nper))
+        f, p = signal.welch(signal.detrend(x), fs=fs, nperseg=nper, scaling=scaling)
+        if f_ref is None:
+            f_ref = f
+        elif len(f) != len(f_ref):
+            continue
+        specs.append(p)
+    if f_ref is None or not specs:
+        return None
+    return f_ref, np.mean(specs, axis=0), fs_ref
 
 
 def wrap180(a: np.ndarray | pd.Series) -> np.ndarray:

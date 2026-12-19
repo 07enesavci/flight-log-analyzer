@@ -16,6 +16,6 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [Se
 - **Raporlar:** tek dosyalık çevrimdışı HTML (bulguya tıkla → grafik yakınlaştır), PDF, JSON, folium haritası.
 - **Arayüzler:** typer/rich CLI, Streamlit web arayüzü, FastAPI REST servisi, Docker.
 - **Öncesi/sonrası karşılaştırma** (`fla compare`).
-- **Uçuş simülatörü:** 20 etiketli arıza senaryosu, DataFlash ve ULog yazıcıları, `fla demo`, `fla dataset`.
+- **Uçuş simülatörü:** 22 etiketli arıza senaryosu (ArduPilot batch sampler dahil), DataFlash ve ULog yazıcıları, `fla demo`, `fla dataset`.
 - Araç profilleri (`small`, `large`, `liion`), YAML eşik dosyası.
 - 140+ test, %88 kapsam, Windows + Linux CI.

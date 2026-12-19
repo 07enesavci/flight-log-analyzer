@@ -9,11 +9,12 @@ from fla.sim.scenarios import SCENARIOS
 NAMES = [s.name for s in SCENARIOS]
 
 
-def _check(result, sc) -> None:  # type: ignore[no-untyped-def]
+def _check(result, sc, fmt: str = "bin") -> None:  # type: ignore[no-untyped-def]
+    expected = sc.expected if fmt == "bin" else sc.expected - sc.ardupilot_only
     all_codes = {f.code for f in result.findings}
     alarm = {f.code for f in result.findings if f.severity.value != "info" or f.category == "security"}
     sec = {f.code for f in result.security_findings}
-    missing = (sc.expected - all_codes) | (sc.expected_security - sec)
+    missing = (expected - all_codes) | (sc.expected_security - sec)
     assert not missing, f"{sc.name}: beklenen bulgu yok: {sorted(missing)} (bulunan: {sorted(all_codes)})"
     forbidden = sc.forbidden & alarm
     assert not forbidden, f"{sc.name}: yanlış alarm: {sorted(forbidden)}"
@@ -28,7 +29,7 @@ def test_scenario_bin(name, analyzed, scenario_map) -> None:  # type: ignore[no-
 
 @pytest.mark.parametrize("name", NAMES)
 def test_scenario_ulg(name, analyzed, scenario_map) -> None:  # type: ignore[no-untyped-def]
-    _check(analyzed(name, "ulg"), scenario_map[name])
+    _check(analyzed(name, "ulg"), scenario_map[name], "ulg")
 
 
 @pytest.mark.parametrize("name", ["normal_hover", "normal_mission"])

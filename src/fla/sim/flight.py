@@ -81,7 +81,10 @@ class SimConfig:
     pre_arm_s: float = 5.0
     post_s: float = 3.0
     fs: float = 50.0  # iç simülasyon hızı
-    imu_rate: float = 200.0
+    imu_rate: float = 200.0  # IMU mesajı kayıt hızı (gerçek ArduPilot loglarında çoğunlukla 25-50 Hz)
+    batch_rate: float = 0.0  # >0: ArduPilot batch sampler (ISBH/ISBD) bu hızda ivme örnekleri yazar
+    batch_len: int = 1024  # batch başına örnek
+    batch_every_s: float = 2.0  # batch aralığı (s)
     cells: int = 4
     capacity_mah: float = 5000.0
     start_soc: float = 0.98
@@ -663,16 +666,44 @@ def _simulate(cfg: SimConfig, land_at: float | None) -> SimFlight:
     on_ground_i = air_i < 0.5
     acc_z = np.where(on_ground_i, -G + rng.normal(0, 0.05, len(imu_t)), acc_z)
     vib_f = float(fvib.params.get("freq_hz", 62.0)) if fvib is not None else 62.0
-    amp_i = np.interp(imu_t, t, vib_amp)
-    phase = 2 * np.pi * vib_f * imu_t
-    acc_x = acc_x + 0.5 * amp_i * np.sin(phase + 0.3) + air_i * rng.normal(0, 0.6, len(imu_t))
-    acc_y = acc_y + 0.5 * amp_i * np.sin(phase + 1.1) + air_i * rng.normal(0, 0.6, len(imu_t))
-    acc_z = acc_z + amp_i * np.sin(phase) + air_i * rng.normal(0, 0.9, len(imu_t))
+    base_acc = (acc_x, acc_y, acc_z)
+
+    def _add_vibration(
+        tt: np.ndarray, ax: np.ndarray, ay: np.ndarray, az: np.ndarray
+    ) -> tuple[np.ndarray, ...]:
+        amp = np.interp(tt, t, vib_amp)
+        air = np.interp(tt, t, airborne.astype(float))
+        ph = 2 * np.pi * vib_f * tt
+        k = len(tt)
+        return (
+            ax + 0.5 * amp * np.sin(ph + 0.3) + air * rng.normal(0, 0.6, k),
+            ay + 0.5 * amp * np.sin(ph + 1.1) + air * rng.normal(0, 0.6, k),
+            az + amp * np.sin(ph) + air * rng.normal(0, 0.9, k),
+        )
+
+    acc_x, acc_y, acc_z = _add_vibration(imu_t, acc_x, acc_y, acc_z)
     gyr_x = np.gradient(roll_i, 1.0 / cfg.imu_rate) + rng.normal(0, 0.01, len(imu_t))
     gyr_y = np.gradient(pitch_i, 1.0 / cfg.imu_rate) + rng.normal(0, 0.01, len(imu_t))
     gyr_z = np.radians(np.gradient(np.interp(imu_t, t, yaw), 1.0 / cfg.imu_rate)) + rng.normal(
         0, 0.01, len(imu_t)
     )
+    batch: dict[str, np.ndarray] | None = None
+    if cfg.batch_rate > 0:
+        # Batch sampler: belirli aralıklarla batch_len örneklik yüksek hızlı ivme kesitleri
+        L = int(cfg.batch_len)
+        starts = np.arange(1.0, end_time - L / cfg.batch_rate - 0.1, cfg.batch_every_s)
+        chunks = []
+        for t0b in starts:
+            tb = t0b + np.arange(L) / cfg.batch_rate
+            bx, by, bz = (np.interp(tb, imu_t, b) for b in base_acc)
+            bx, by, bz = _add_vibration(tb, bx, by, bz)
+            chunks.append(np.column_stack([bx, by, np.clip(bz, -156.0, 156.0)]))
+        batch = {
+            "t0": starts,
+            "acc": np.asarray(chunks).reshape(len(starts), L, 3),
+            "rate": np.array(cfg.batch_rate),
+        }
+
     imu = {
         "acc_x": acc_x,
         "acc_y": acc_y,
@@ -752,6 +783,7 @@ def _simulate(cfg: SimConfig, land_at: float | None) -> SimFlight:
             "t_touch": t_touch,
             "t_disarm": t_disarm,
             "t_failsafe": t_failsafe,
+            "batch": batch,
         },
     )
 
@@ -899,6 +931,30 @@ def write_bin(sim: SimFlight, path: str, truncate_bytes: int | None = None) -> s
          "AccX": sim.imu["acc_x"], "AccY": sim.imu["acc_y"], "AccZ": sim.imu["acc_z"], "T": 40.0,
          "GH": 1, "AH": 1},
     )  # fmt: skip
+    batch = sim.meta.get("batch")
+    if batch is not None:
+        # ArduPilot AP_InertialSensor batch sampler: ISBH başlık + smp_cnt/32 adet ISBD (int16 × mul)
+        w.add_format("ISBH", "QHBBHHQf", "TimeUS,N,type,instance,mul,smp_cnt,SampleUS,smp_rate")
+        w.add_format("ISBD", "QHHaaa", "TimeUS,N,seqno,x,y,z")
+        mul = 208  # ≈ INT16_MAX / (16 g)
+        rate = float(batch["rate"])
+        nb, L, _ = batch["acc"].shape
+        t_hdr = batch["t0"] + L / rate
+        w.add_records(
+            "ISBH",
+            {"TimeUS": us(t_hdr), "N": np.arange(nb) % 65536, "type": 0, "instance": 0, "mul": mul,
+             "smp_cnt": L, "SampleUS": us(batch["t0"]), "smp_rate": rate},
+        )  # fmt: skip
+        q = np.clip(np.round(batch["acc"] * mul), -32767, 32767).astype(np.int16)  # (nb, L, 3)
+        k = L // 32
+        q = q[:, : k * 32].reshape(nb, k, 32, 3)
+        seq = np.tile(np.arange(k), nb)
+        w.add_records(
+            "ISBD",
+            {"TimeUS": us(np.repeat(t_hdr, k)) + 20 * (seq + 1), "N": np.repeat(np.arange(nb) % 65536, k),
+             "seqno": seq, "x": q[..., 0].reshape(-1, 32), "y": q[..., 1].reshape(-1, 32),
+             "z": q[..., 2].reshape(-1, 32)},
+        )  # fmt: skip
     if truncate_bytes is None:
         truncate_bytes = 37 if sim.truncated else 0
     w.write(path, truncate_bytes=truncate_bytes)

@@ -36,6 +36,7 @@ GPS_LEAP_SECONDS = 18
 NEEDED_TYPES = [
     "VIBE", "BAT", "CURR", "GPS", "ATT", "RCOU", "RCIN", "MAG", "MAG2", "MAG3", "XKF4", "NKF4", "POWR",
     "BARO", "CTUN", "IMU", "IMU2", "IMU3", "MODE", "ERR", "EV", "ARM", "MSG", "PARM", "CMD", "MAVC", "VER",
+    "ISBH", "ISBD",
 ]  # fmt: skip
 
 VEHICLE_PATTERNS = [
@@ -150,6 +151,69 @@ def _build(df: pd.DataFrame | None, mapping: dict[str, list[str]], t0: float) ->
     res = pd.DataFrame(out, index=pd.Index(t - t0, name="t"))
     res = res[~res.index.duplicated(keep="last")].sort_index()
     return res
+
+
+def _imu_batch(src: _Source, t0: float, max_batches: int = 600) -> pd.DataFrame | None:
+    """ArduPilot batch sampler (ISBH başlık + ISBD veri) ivme örneklerini tabloya çevirir.
+
+    Yalnızca ivmeölçer (type 0) ve en düşük numaralı IMU kullanılır. Bir batch, ISBH'deki
+    ``smp_cnt`` örnekten oluşur; ISBD satırları başlıktan sonra gelen aynı ``N`` değerli
+    satırlardır (``N`` 16 bit olduğu için uzun loglarda tekrar edebilir). Örnek zamanı
+    ``SampleUS + i / smp_rate``. Bellek için en fazla ``max_batches`` batch eşit aralıkla seçilir.
+    """
+    h, d = src.get("ISBH"), src.get("ISBD")
+    if h is None or d is None or h.empty or d.empty:
+        return None
+    if not {"N", "type", "instance", "mul", "smp_cnt", "SampleUS", "smp_rate"} <= set(h.columns):
+        return None
+    if not {"TimeUS", "N", "seqno", "x", "y", "z"} <= set(d.columns):
+        return None
+    h = h[pd.to_numeric(h["type"], errors="coerce") == 0]
+    if h.empty:
+        return None
+    h = h[h["instance"] == h["instance"].min()].sort_values("TimeUS")
+    if len(h) > max_batches:
+        h = h.iloc[np.linspace(0, len(h) - 1, max_batches).round().astype(int)]
+    d_t = d["TimeUS"].to_numpy(dtype=np.float64)
+    d_n = d["N"].to_numpy(dtype=np.int64)
+    groups: dict[int, np.ndarray] = {}
+    order = np.argsort(d_t, kind="stable")
+    for n_val in np.unique(d_n):
+        idx = order[d_n[order] == n_val]
+        groups[int(n_val)] = idx
+    xs, ys, zs, ts, bs, rs = [], [], [], [], [], []
+    for b, row in enumerate(h.itertuples(index=False)):
+        idx = groups.get(int(row.N))
+        cnt, rate, mul = int(row.smp_cnt), float(row.smp_rate), float(row.mul)
+        if idx is None or cnt < 64 or not np.isfinite(rate) or rate <= 0 or mul <= 0:
+            continue
+        # başlıktan (TimeUS) sonra gelen ilk ceil(cnt/32) satır, seqno sırasına göre
+        k = -(-cnt // 32)
+        start = np.searchsorted(d_t[idx], float(row.TimeUS) - 1.0)
+        sel = idx[start : start + k]
+        if len(sel) < k:
+            continue
+        sel = sel[np.argsort(d["seqno"].to_numpy()[sel], kind="stable")]
+        try:
+            ax = np.concatenate([np.asarray(d["x"].iat[i], dtype=np.float64) for i in sel])[:cnt] / mul
+            ay = np.concatenate([np.asarray(d["y"].iat[i], dtype=np.float64) for i in sel])[:cnt] / mul
+            az = np.concatenate([np.asarray(d["z"].iat[i], dtype=np.float64) for i in sel])[:cnt] / mul
+        except (TypeError, ValueError):
+            continue
+        xs.append(ax)
+        ys.append(ay)
+        zs.append(az)
+        ts.append(float(row.SampleUS) / 1e6 - t0 + np.arange(cnt) / rate)
+        bs.append(np.full(cnt, b, dtype=np.int32))
+        rs.append(np.full(cnt, rate, dtype=np.float32))
+    if not xs:
+        return None
+    return pd.DataFrame(
+        {"batch": np.concatenate(bs), "acc_x": np.concatenate(xs).astype(np.float32),
+         "acc_y": np.concatenate(ys).astype(np.float32), "acc_z": np.concatenate(zs).astype(np.float32),
+         "rate": np.concatenate(rs)},
+        index=pd.Index(np.concatenate(ts), name="t"),
+    )  # fmt: skip
 
 
 def _gps_to_utc(week: float, ms: float) -> pd.Timestamp:
@@ -384,6 +448,7 @@ def parse_ardupilot(path: str | Path, keep_raw: bool = False) -> FlightLog:
              "gyr_z": ["GyrZ"]},
             t0,
         )  # fmt: skip
+    flight.imu_batch = _imu_batch(src, t0)
 
     # ---------------------------------------------------------------- olaylar
     flight.events = _events(src, t0, vehicle)

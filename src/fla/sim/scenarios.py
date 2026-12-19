@@ -32,6 +32,8 @@ class Scenario:
     expected: set[str]
     forbidden: set[str] = field(default_factory=set)
     expected_security: set[str] = field(default_factory=set)
+    # Yalnızca ArduPilot formatında beklenen kodlar (ör. batch sampler FFT'si PX4 yazıcısında yok)
+    ardupilot_only: set[str] = field(default_factory=set)
 
     def config(self, seed: int = 0) -> SimConfig:
         return self.make(seed)
@@ -117,6 +119,14 @@ SCENARIOS: list[Scenario] = [
     Scenario(20, "power_noise", "Dalgalı Vcc (BEC sorunu)", lambda s: _hover(
         s, faults=[Fault("power_noise", magnitude=0.09)]),
         expected={"PWR_VCC_UNSTABLE"}, forbidden={"GPS_FIX_LOST"}),
+    # Gerçek ArduPilot loglarına benzer kayıt: IMU 25 Hz (FFT için yetersiz) + 1 kHz batch sampler
+    Scenario(21, "vibration_batch", "Pervane dengesizliği (batch sampler FFT)", lambda s: _hover(
+        s, imu_rate=25.0, batch_rate=1000.0,
+        faults=[Fault("vibration", t_start=15.0, magnitude=38.0, params={"freq_hz": 87.0})]),
+        expected={"VIB_HIGH_Z", "VIB_FFT_PEAK"}, forbidden={"VIB_CLIPPING", "GPS_FIX_LOST", "BAT_LOW_CELL"},
+        ardupilot_only={"VIB_FFT_PEAK"}),
+    Scenario(22, "aged_battery", "Yaşlı batarya (yüksek iç direnç)", lambda s: _square(s, cell_res_ohm=0.02),
+             expected={"BAT_SAG"}, forbidden={"GPS_FIX_LOST", "VIB_HIGH_Z", "MOT_IMBALANCE"}),
 ]  # fmt: skip
 
 SCENARIOS_BY_NAME = {s.name: s for s in SCENARIOS}
