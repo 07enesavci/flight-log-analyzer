@@ -176,6 +176,15 @@ def _imu_batch(src: _Source, t0: float, max_batches: int = 600) -> pd.DataFrame 
         h = h.iloc[np.linspace(0, len(h) - 1, max_batches).round().astype(int)]
     d_t = d["TimeUS"].to_numpy(dtype=np.float64)
     d_n = d["N"].to_numpy(dtype=np.int64)
+    d_seq = d["seqno"].to_numpy()
+    try:  # (satır, 32) int16 dizileri; satır satır pandas erişimi büyük loglarda çok yavaş
+        arrs = {
+            c: np.stack([np.asarray(v, dtype=np.float64) for v in d[c].to_numpy()]) for c in ("x", "y", "z")
+        }
+    except (TypeError, ValueError):
+        return None
+    if arrs["x"].ndim != 2:
+        return None
     groups: dict[int, np.ndarray] = {}
     order = np.argsort(d_t, kind="stable")
     for n_val in np.unique(d_n):
@@ -193,12 +202,11 @@ def _imu_batch(src: _Source, t0: float, max_batches: int = 600) -> pd.DataFrame 
         sel = idx[start : start + k]
         if len(sel) < k:
             continue
-        sel = sel[np.argsort(d["seqno"].to_numpy()[sel], kind="stable")]
-        try:
-            ax = np.concatenate([np.asarray(d["x"].iat[i], dtype=np.float64) for i in sel])[:cnt] / mul
-            ay = np.concatenate([np.asarray(d["y"].iat[i], dtype=np.float64) for i in sel])[:cnt] / mul
-            az = np.concatenate([np.asarray(d["z"].iat[i], dtype=np.float64) for i in sel])[:cnt] / mul
-        except (TypeError, ValueError):
+        sel = sel[np.argsort(d_seq[sel], kind="stable")]
+        ax = arrs["x"][sel].reshape(-1)[:cnt] / mul
+        ay = arrs["y"][sel].reshape(-1)[:cnt] / mul
+        az = arrs["z"][sel].reshape(-1)[:cnt] / mul
+        if len(ax) < cnt:
             continue
         xs.append(ax)
         ys.append(ay)

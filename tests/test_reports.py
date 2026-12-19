@@ -145,3 +145,26 @@ def test_path3d_none_without_gps() -> None:
     from fla.report.plots import plot_path3d
 
     assert plot_path3d(FlightLog("x", "ardupilot", "copter"), [], {}) is None
+
+
+def test_repeated_recommendations_reference_first(analyzed, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    from fla.report.html import render_html
+
+    r = analyzed("high_vibration")
+    recs = [f.recommendation for f in r.findings]
+    assert len(recs) != len(set(recs)), "senaryoda tekrar eden öneri olmalı (VIB_HIGH_X/Y/Z)"
+    html = render_html(r, cfg=load_config(), offline=False)
+    first = next(f for f in r.findings if recs.count(f.recommendation) > 1)
+    from markupsafe import escape
+
+    esc = str(escape(first.recommendation))
+    assert html.count(f"<b>Ne yapmalı:</b> {esc}</div>") == 1  # kartlarda tam metin bir kez
+    # "Önerilen adımlar" listesinde aynı öneriyi paylaşan bulgular tek maddede
+    assert html.count(f": {esc}</li>") == 1
+    assert str(escape(f"“{first.title}” bulgusundaki öneriyle aynı.")) in html
+
+
+def test_fmt_ratio() -> None:
+    from fla.analyzers.util import fmt_ratio
+
+    assert fmt_ratio(12.4) == "12" and fmt_ratio(356157) == ">1000"

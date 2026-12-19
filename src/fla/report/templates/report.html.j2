@@ -17,7 +17,8 @@
       {% if f.t_start is not none %}<span class="time">{{ fmt_time(f.t_start) }}{% if f.t_end is not none %} – {{ fmt_time(f.t_end) }}{% endif %} · grafikte göster</span>{% endif %}
     </div>
     <div class="desc">{{ f.description }}</div>
-    {% if f.recommendation %}<div class="rec"><b>Ne yapmalı:</b> {{ f.recommendation }}</div>{% endif %}
+    {% if f.rec_same_as %}<div class="rec"><b>Ne yapmalı:</b> “{{ f.rec_same_as }}” bulgusundaki öneriyle aynı.</div>
+    {% elif f.recommendation %}<div class="rec"><b>Ne yapmalı:</b> {{ f.recommendation }}</div>{% endif %}
     {% if f.metrics %}<details><summary>Ölçümler</summary><table>
       {% for k, v in f.metrics.items() %}<tr><td>{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}
     </table></details>{% endif %}

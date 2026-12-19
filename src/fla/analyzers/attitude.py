@@ -11,6 +11,7 @@ from fla.analyzers.util import (
     airborne_part,
     dominant_peak,
     fmt_intervals,
+    fmt_ratio,
     runs,
     sample_rate,
     uniform,
@@ -45,7 +46,7 @@ class AttitudeAnalyzer(BaseAnalyzer):
                     "ATT_OSCILLATION",
                     Severity.WARNING if pk["amp_deg"] < 4 else Severity.CRITICAL,
                     f"{axis} ekseninde {pk['freq']:.1f} Hz salınım (PID fazla agresif)",
-                    f"{src} spektrumunda {pk['freq']:.1f} Hz'de belirgin tepe (oran {pk['ratio']:.0f}, "
+                    f"{src} spektrumunda {pk['freq']:.1f} Hz'de belirgin tepe (oran {fmt_ratio(pk['ratio'])}, "
                     f"genlik ≈{pk['amp_deg']:.1f}°). Bu frekans aralığındaki (2–15 Hz) sürekli salınım genellikle "
                     f"rate kontrolcüsü kazançlarının (P/D) fazla yüksek olduğunu gösterir. Mevcut {p_roll}="
                     f"{log.params.get(p_roll, float('nan')):.3f}, {p_pitch}={log.params.get(p_pitch, float('nan')):.3f}.",

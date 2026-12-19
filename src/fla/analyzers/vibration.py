@@ -12,6 +12,7 @@ from fla.analyzers.util import (
     batch_spectrum,
     dominant_peak,
     fmt_intervals,
+    fmt_ratio,
     peak_in_spectrum,
     runs,
     sample_rate,
@@ -202,7 +203,7 @@ class VibrationAnalyzer(BaseAnalyzer):
                 Severity.WARNING if high else Severity.INFO,
                 f"Titreşim spektrumunda {freq:.0f} Hz baskın tepe",
                 f"{source} ({col}, {fs:.0f} Hz) frekans analizinde {freq:.1f} Hz'de baskın tepe "
-                f"bulundu (tepe/medyan oranı {pk['ratio']:.0f}, genlik ≈{pk['amplitude']:.1f} m/s²).",
+                f"bulundu (tepe/medyan oranı {fmt_ratio(pk['ratio'])}, genlik ≈{pk['amplitude']:.1f} m/s²).",
                 rec,
                 metrics={
                     "fft_peak_hz": freq,

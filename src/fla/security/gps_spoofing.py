@@ -213,11 +213,7 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
         ns = g["nsats"].astype(float)
         t = ns.index.to_numpy(dtype=float)
         jump_thr = float(c.get("sat_jump", 5))
-        jumps = []
-        for i in range(1, len(t)):
-            j = np.searchsorted(t, t[i] - 1.0)
-            if armed[i] and ns.iloc[i] - ns.iloc[j : i + 1].min() >= jump_thr and ns.iloc[j] >= 4:
-                jumps.append(float(t[i]))
+        jumps = [float(x) for x in t[_sat_jump_mask(t, ns.to_numpy(dtype=float), armed, jump_thr)]]
         if not jumps:
             return []
         hd = ""
@@ -364,3 +360,19 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
                 plot_hint=["map"],
             )
         ]
+
+
+def _sat_jump_mask(t: np.ndarray, ns: np.ndarray, armed: np.ndarray, jump_thr: float) -> np.ndarray:
+    """Son 1 saniyedeki (iki uç dahil) en düşük değere göre ``jump_thr`` kadar artan örnekler.
+
+    Pencerenin ilk örneği en az 4 uydu olmalı (fix yokken sayının artması normaldir).
+    """
+    n = len(t)
+    if n < 2:
+        return np.zeros(n, dtype=bool)
+    s = pd.Series(ns, index=pd.to_timedelta(t, unit="s"))
+    rmin = s.rolling(pd.Timedelta(seconds=1), closed="both").min().to_numpy()
+    j = np.searchsorted(t, t - 1.0)
+    m = armed & (ns - rmin >= jump_thr) & (ns[j] >= 4)
+    m[0] = False
+    return m

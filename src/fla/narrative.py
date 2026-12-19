@@ -62,12 +62,14 @@ def build_narrative(result: AnalysisResult) -> dict[str, Any]:
         when = f" ({fmt_time(f.t_start)} civarı)" if f.t_start is not None else ""
         issues.append(f"[{f.severity.label_tr}] {f.title}{when}: {f.description}")
 
-    recs = []
-    seen = set()
+    # Aynı öneriyi paylaşan bulgular (ör. X/Y/Z titreşimi) tek maddede birleştirilir
+    grouped: dict[str, list[str]] = {}
     for f in crit + warn:
-        if f.recommendation and f.code not in seen:
-            seen.add(f.code)
-            recs.append(f"{f.title}: {f.recommendation}")
+        if f.recommendation:
+            titles = grouped.setdefault(f.recommendation, [])
+            if f.title not in titles:
+                titles.append(f.title)
+    recs = [f"{'; '.join(titles)}: {rec}" for rec, titles in grouped.items()]
     if not recs:
         recs.append("Belirgin sorun yok. Düzenli bakım: pervane, motor yatakları ve batarya iç direncini kontrol "
                     "etmeye devam edin.")  # fmt: skip

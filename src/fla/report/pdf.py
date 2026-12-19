@@ -219,7 +219,7 @@ def render_pdf(
         pdf.para(nar["general"], 10)
 
     # ------------------------------------------------------------ bulgular
-    shown_recs: set[str] = set()
+    shown_recs: dict[str, str] = {}
 
     def finding_block(f: Finding) -> None:
         if pdf.get_y() > 265:
@@ -242,8 +242,11 @@ def render_pdf(
             pdf.set_x(pdf.l_margin + 3)
             pdf.set_font("DejaVu", "", 9)
             pdf.set_text_color(31, 78, 140)
-            rec = f.recommendation if f.recommendation not in shown_recs else "Yukarıdaki öneriyle aynı."
-            shown_recs.add(f.recommendation)
+            if f.recommendation in shown_recs:
+                rec = f"“{shown_recs[f.recommendation]}” bulgusundaki öneriyle aynı."
+            else:
+                rec = f.recommendation
+                shown_recs[f.recommendation] = f.title
             pdf.multi_cell(0, 4.6, "**Ne yapmalı:** " + rec.replace("**", ""), new_x="LMARGIN", new_y="NEXT",
                            markdown=True)  # fmt: skip
             pdf.set_text_color(30, 30, 30)

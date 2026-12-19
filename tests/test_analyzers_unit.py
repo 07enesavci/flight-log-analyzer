@@ -30,7 +30,7 @@ def _base_log(**tables: Any) -> FlightLog:
 
 
 def _run(name: str, log: FlightLog) -> list[Finding]:
-    return REGISTRY[name]().analyze(log, CFG)
+    return discover()[name]().analyze(log, CFG)
 
 
 def _codes(fs: list[Finding]) -> set[str]:
@@ -170,7 +170,7 @@ def test_command_audit_param_change() -> None:
     cfg = load_config()
     cfg["security"]["param_change_whitelist"] = ["FS_THR_ENABLE"]
     assert not [
-        x for x in REGISTRY["command_audit"]().analyze(log, cfg) if x.code == "SEC_PARAM_CHANGE_INFLIGHT"
+        x for x in discover()["command_audit"]().analyze(log, cfg) if x.code == "SEC_PARAM_CHANGE_INFLIGHT"
     ]
 
 

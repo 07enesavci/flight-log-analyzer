@@ -208,6 +208,11 @@ def dominant_peak(x: np.ndarray, fs: float, fmin: float, fmax: float) -> dict[st
     return peak_in_spectrum(f, p, fmin, min(fmax, fs / 2 * 0.98))
 
 
+def fmt_ratio(r: float) -> str:
+    """Tepe/medyan oranını okunur yazar: çok büyük oranlar (temiz sinüs) '>1000' olur."""
+    return ">1000" if r > 1000 else f"{r:.0f}"
+
+
 def peak_in_spectrum(f: np.ndarray, p: np.ndarray, fmin: float, fmax: float) -> dict[str, float] | None:
     """'spectrum' ölçekli güç spektrumunda [fmin, fmax] aralığındaki baskın tepe."""
     band = (f >= fmin) & (f <= fmax)
@@ -231,34 +236,26 @@ def batch_spectrum(
     """
     if df is None or df.empty or col not in df or "batch" not in df or "rate" not in df:
         return None
-    specs: list[np.ndarray] = []
-    f_ref: np.ndarray | None = None
-    fs_ref = 0.0
     batches = df["batch"].to_numpy()
     vals = df[col].to_numpy(dtype=float)
     rates = df["rate"].to_numpy(dtype=float)
     cuts = np.flatnonzero(np.diff(batches)) + 1
-    for seg in np.split(np.arange(len(df)), cuts):
-        if len(seg) < 64:
-            continue
-        x = vals[seg]
-        fs = float(rates[seg[0]])
-        if not np.isfinite(fs) or fs <= 0 or not np.isfinite(x).all():
-            continue
-        if f_ref is None:
-            fs_ref = fs
-        elif abs(fs - fs_ref) > 0.01 * fs_ref:
-            continue
-        nper = int(min(len(x), max_nper))
-        f, p = signal.welch(signal.detrend(x), fs=fs, nperseg=nper, scaling=scaling)
-        if f_ref is None:
-            f_ref = f
-        elif len(f) != len(f_ref):
-            continue
-        specs.append(p)
-    if f_ref is None or not specs:
+    segs = [seg for seg in np.split(np.arange(len(df)), cuts) if len(seg) >= 64]
+    segs = [
+        seg
+        for seg in segs
+        if np.isfinite(rates[seg[0]]) and rates[seg[0]] > 0 and np.isfinite(vals[seg]).all()
+    ]
+    if not segs:
         return None
-    return f_ref, np.mean(specs, axis=0), fs_ref
+    fs_ref = float(rates[segs[0][0]])
+    segs = [seg for seg in segs if abs(float(rates[seg[0]]) - fs_ref) <= 0.01 * fs_ref]
+    # En sık görülen batch uzunluğu; farklı uzunluktakiler aynı frekans ızgarasını vermez
+    lengths = np.array([len(seg) for seg in segs])
+    L = int(np.argmax(np.bincount(lengths)))
+    X = np.stack([vals[seg] for seg in segs if len(seg) == L])
+    f, p = signal.welch(X, fs=fs_ref, nperseg=min(L, max_nper), detrend="linear", scaling=scaling, axis=-1)
+    return f, p.mean(axis=0), fs_ref
 
 
 def wrap180(a: np.ndarray | pd.Series) -> np.ndarray:

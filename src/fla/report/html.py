@@ -91,6 +91,14 @@ def render_html(
         ("Tablolar", ", ".join(log.available_tables())),
     ]
     f_dicts = [f.to_dict() for f in result.findings]
+    # Aynı öneri birden çok bulguda tekrarlanmasın: ilk geçtiği bulgunun başlığına atıf yap
+    first_rec: dict[str, str] = {}
+    for d in f_dicts:
+        rec = d.get("recommendation") or ""
+        if rec and rec in first_rec:
+            d["rec_same_as"] = first_rec[rec]
+        elif rec:
+            first_rec[rec] = d["title"]
     tpl = _env().get_template("report.html.j2")
     return tpl.render(
         file_name=Path(log.source_path).name,
