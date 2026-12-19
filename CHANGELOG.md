@@ -8,9 +8,9 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [Se
 
 ### Eklendi
 - **Ayrıştırıcılar:** ArduPilot `.bin` (hızlı numpy okuyucu, bozuk/yarım dosyada yeniden senkron), metin `.log`, PX4 `.ulg`; `.tlog` için bilgilendirici hata; Parquet önbellek.
-- **Sağlık analizleri:** titreşim (+FFT ve notch önerisi), batarya, motorlar, ESC telemetrisi, GPS, pusula, tutum/PID, EKF, güç, olaylar.
+- **Sağlık analizleri:** titreşim (+FFT ve notch önerisi), batarya, motorlar, ESC telemetrisi (ArduPilot `ESC`, PX4 `esc_status`: sıcaklık, RPM dengesizliği, desync, hata oranı), GPS, pusula, tutum/PID, EKF, güç, olaylar.
 - **Güvenlik analizleri:** GPS aldatma belirtileri, komut denetimi, mod değişikliği analizi; ayrı risk seviyesi.
-- **ML:** pencere tabanlı öznitelikler; Isolation Forest, One-Class SVM, autoencoder (sklearn) ve isteğe bağlı LSTM autoencoder (PyTorch); kural/ML/hibrit değerlendirmesi (`fla ml evaluate`).
+- **ML:** pencere tabanlı öznitelikler; simülatör değişince kendiliğinden yeniden eğitilen varsayılan model; Isolation Forest, One-Class SVM, autoencoder (sklearn) ve isteğe bağlı LSTM autoencoder (PyTorch); kural/ML/hibrit değerlendirmesi (`fla ml evaluate`).
 - **LLM:** Ollama ve OpenAI uyumlu yerel sunucular, hibrit RAG (TF-IDF + isteğe bağlı bge-m3/nomic gömme), uydurma sayı kontrolü, `fla ask`.
 - **Sürü analizi:** GPS zamanıyla senkronizasyon, mesafe matrisi, ayrılma ihlali, formasyon hatası, filo raporu.
 - **Raporlar:** tek dosyalık çevrimdışı HTML (bulguya tıkla → grafik yakınlaştır), PDF, JSON, folium haritası, 3B uçuş yolu; sürü raporunda animasyonlu tekrar.
@@ -18,4 +18,4 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [Se
 - **Öncesi/sonrası karşılaştırma** (`fla compare`).
 - **Uçuş simülatörü:** 24 etiketli arıza senaryosu (ArduPilot batch sampler dahil), DataFlash ve ULog yazıcıları, `fla demo`, `fla dataset`.
 - Araç profilleri (`small`, `large`, `liion`), YAML eşik dosyası.
-- 140+ test, %88 kapsam, Windows + Linux CI.
+- 170+ test, %89 kapsam, Windows + Linux CI; 24 senaryo × 4 tohum × 2 format (192 log) yanlış alarmsız.
