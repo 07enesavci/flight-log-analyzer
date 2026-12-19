@@ -249,7 +249,7 @@ def page_single(
         )
         for k in sel:
             fig = figs[k]
-            if rng != (0.0, max(dur, 1.0)) and k != "imu_fft":
+            if rng != (0.0, max(dur, 1.0)) and k not in ("imu_fft", "path3d"):
                 import copy
 
                 fig = copy.deepcopy(fig)
@@ -264,6 +264,8 @@ def page_single(
             st.info("Bu logda geçerli GPS konumu yok.")
         else:
             embed_html(fmap.get_root().render(), height=560)
+        if "path3d" in figs:
+            st.plotly_chart(figs["path3d"], key=f"p3d_{path}")
     with tabs[3]:
         sec = res.security or {}
         st.markdown(f"**Risk seviyesi:** {sec.get('risk_level', '-')}")

@@ -78,3 +78,19 @@ def test_streamlit_app_demo() -> None:
     assert not at.exception
     assert len(at.expander) >= 3
     assert any("gps_loss" in m.value for m in at.markdown)
+
+
+@pytest.mark.slow
+def test_streamlit_new_scenarios_and_time_slider() -> None:
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(
+        str(Path(__file__).parents[1] / "src/fla/web/streamlit_app.py"), default_timeout=180
+    )
+    at.run()
+    for name in ("vibration_batch", "normal_mission"):
+        at.sidebar.selectbox[0].select(name).run()
+        assert not at.exception, name
+    # zaman aralığını daralt: 3B ve spektrum grafikleri bozulmamalı
+    at.slider[0].set_value((10.0, 40.0)).run()
+    assert not at.exception
