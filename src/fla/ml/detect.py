@@ -49,6 +49,13 @@ def model_dir() -> Path:
     return cache_dir().parent / "models" if cache_dir().name == "cache" else cache_dir() / "models"
 
 
+# Varsayılan model sentetik uçuşlarla eğitilir. Simülatörün davranışı (rüzgâr, gürültü ...) her
+# değiştiğinde bu sayı artırılmalıdır; diskteki eski sentetik model o zaman kendiliğinden yeniden
+# eğitilir (yoksa yeni normal uçuşları anomali sayar). Kullanıcının kendi loglarıyla eğittiği
+# modeller (synth_version=None) bundan etkilenmez.
+SYNTH_VERSION = 2
+
+
 def default_model_path(model_type: str = "iforest") -> Path:
     return model_dir() / f"{model_type}_v{FEATURE_VERSION}.joblib"
 
@@ -96,11 +103,16 @@ def get_model(model_type: str = "iforest", path: str | Path | None = None) -> An
             model = AnomalyModel.load(p)
         except Exception as exc:  # bozuk/eski model → yeniden eğit
             log.warning("Model yüklenemedi (%s): %s — yeniden eğitiliyor", p, exc)
+        sv = getattr(model, "synth_version", None)  # alan yoksa/None: kullanıcı loglarıyla eğitilmiş, dokunma
+        if model is not None and not path and sv is not None and sv != SYNTH_VERSION:
+            log.info("Varsayılan model eski simülatör sürümüyle (%s) eğitilmiş, yeniden eğitiliyor", sv)
+            model = None
     if model is None:
         if path:
             raise FileNotFoundError(f"Model dosyası bulunamadı: {p}")
         log.info("Varsayılan %s modeli sentetik normal uçuşlarla eğitiliyor", model_type)
         model = train(synthetic_normal_flights(), model_type)
+        model.synth_version = SYNTH_VERSION
         try:
             model.save(p)
         except OSError as exc:  # salt okunur ortam: bellekte kullan

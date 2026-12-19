@@ -38,6 +38,8 @@ class AnomalyModel:
         self.zmin_: np.ndarray | None = None
         self.zmax_: np.ndarray | None = None
         self.feature_version = FEATURE_VERSION
+        # sentetik veriyle eğitilen varsayılan model için simülatör sürümü (None: gerçek loglarla eğitildi)
+        self.synth_version: int | None = None
 
     # ---------------------------------------------------------------- ön işleme
     def _prep_fit(self, X: np.ndarray) -> np.ndarray:

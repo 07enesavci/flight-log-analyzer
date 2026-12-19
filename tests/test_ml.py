@@ -109,6 +109,20 @@ def test_get_model_trains_default_and_caches(monkeypatch: pytest.MonkeyPatch, tm
     assert get_model("iforest").n_train_ == m.n_train_  # diskten yüklenir
     with pytest.raises(FileNotFoundError):
         get_model("iforest", tmp_path / "missing.joblib")
+    assert m.synth_version == det.SYNTH_VERSION
+
+    # simülatör sürümü değişince eski sentetik model yeniden eğitilir ...
+    calls = []
+    monkeypatch.setattr(det, "synthetic_normal_flights", lambda: calls.append(1) or original(n=4))
+    m.synth_version = det.SYNTH_VERSION - 1
+    m.save(det.default_model_path("iforest"))
+    det._MODEL_CACHE.clear()
+    assert get_model("iforest").synth_version == det.SYNTH_VERSION and calls == [1]
+    # ... ama kullanıcının kendi loglarıyla eğittiği model (synth_version=None) korunur
+    m.synth_version = None
+    m.save(det.default_model_path("iforest"))
+    det._MODEL_CACHE.clear()
+    assert get_model("iforest").synth_version is None and calls == [1]
 
 
 def test_train_from_logs_and_pipeline(
