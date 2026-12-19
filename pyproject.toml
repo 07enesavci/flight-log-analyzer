@@ -1,0 +1,120 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "flight-log-analyzer"
+version = "0.4.0"
+description = "İHA uçuş loglarını (ArduPilot .bin, PX4 .ulg) okuyup otomatik teşhis koyan, Türkçe açıklayan analiz aracı."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "flight-log-analyzer contributors" }]
+keywords = ["ardupilot", "px4", "drone", "uav", "log-analysis", "anomaly-detection", "llm"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Natural Language :: Turkish",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "pyarrow>=14",
+    "scipy>=1.11",
+    "pymavlink>=2.4.40",
+    "pyulog>=1.0",
+    "typer>=0.12",
+    "rich>=13",
+    "plotly>=5.18",
+    "folium>=0.15",
+    "jinja2>=3.1",
+    "pyyaml>=6",
+    "scikit-learn>=1.3",
+    "matplotlib>=3.8",
+    "fpdf2>=2.7.8",
+]
+
+[project.optional-dependencies]
+web = ["streamlit>=1.30"]
+api = ["fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9"]
+llm = ["httpx>=0.27"]
+deep = ["torch>=2.1"]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=4",
+    "ruff>=0.4",
+    "mypy>=1.8",
+    "pre-commit>=3.5",
+    "httpx>=0.27",
+    "types-PyYAML",
+]
+all = ["flight-log-analyzer[web,api,llm]"]
+
+[project.scripts]
+fla = "fla.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/flight-log-analyzer/flight-log-analyzer"
+Documentation = "https://github.com/flight-log-analyzer/flight-log-analyzer/tree/main/docs"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fla"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/fla", "tests", "docs", "config", "README.md", "LICENSE", "CHANGELOG.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
+markers = [
+    "slow: yavaş testler (ML eğitimi, büyük loglar)",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning:pymavlink.*",
+]
+
+[tool.coverage.run]
+source = ["fla"]
+branch = true
+omit = ["src/fla/web/streamlit_app.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:", "raise NotImplementedError"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "N", "C4", "PTH"]
+ignore = [
+    "RUF001", "RUF002", "RUF003",  # Türkçe karakterler (ı, ş, ğ) belirsiz sayılmasın
+    "B008",                         # typer.Option varsayılan argüman kullanımı
+    "N803", "N806",                 # sinyal işleme değişken adları (X, B)
+    "PTH123",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["N802", "PTH"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+files = ["src/fla"]

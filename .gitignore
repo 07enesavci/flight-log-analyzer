@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.python-version
+
+# Araç önbellekleri
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Proje çıktıları
+*.parquet
+fla_cache/
+reports/
+out/
+*.html
+!src/fla/report/templates/*.html.j2
+*.pdf
+demo_logs/
+
+# Büyük log dosyaları (örnekler git-lfs ile)
+*.BIN
+*.bin
+*.ulg
+*.tlog
+!tests/sample_logs/**
+
+# Editör / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# graphify
+graphify-out/
