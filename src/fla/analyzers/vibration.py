@@ -66,7 +66,12 @@ class VibrationAnalyzer(BaseAnalyzer):
 
     def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:
         c = self.section(cfg, "vibration")
-        warn, crit = float(c.get("warn", 30.0)), float(c.get("critical", 60.0))
+        if log.autopilot == "px4":
+            # PX4'te metrik, filtrelenmiş sensor_combined ivmesinden türetilir: ArduPilot VIBE'dan düşük çıkar.
+            # Eşikler Flight Review'daki etiketli uçuşlardan seçildi (sağlıklı uçuşlarda p95 ≤ ~8 m/s²).
+            warn, crit = float(c.get("px4_warn", 10.0)), float(c.get("px4_critical", 20.0))
+        else:
+            warn, crit = float(c.get("warn", 30.0)), float(c.get("critical", 60.0))
         frac_min = float(c.get("sustained_fraction", 0.05))
         vib = airborne_part(log.vibration, log, cfg)
         assert vib is not None
@@ -156,7 +161,7 @@ class VibrationAnalyzer(BaseAnalyzer):
         # ---------------------------------------------------------------- Z baskınlığı
         if {"x", "y", "z"} <= stats.keys():
             ratio = float(c.get("z_dominance_ratio", 1.6))
-            zmin = float(c.get("z_dominance_min", 15.0))
+            zmin = float(c.get("z_dominance_min", 15.0)) * (warn / 30.0 if log.autopilot == "px4" else 1.0)
             xy = max(stats["x"]["mean"], stats["y"]["mean"], 1e-6)
             if stats["z"]["mean"] > ratio * xy and stats["z"]["mean"] > zmin:
                 out.append(

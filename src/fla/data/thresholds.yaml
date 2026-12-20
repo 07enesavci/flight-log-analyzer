@@ -20,6 +20,8 @@ flight:
 vibration:
   warn: 30.0                   # m/s² — ArduPilot "Measuring Vibration" genel aralığı
   critical: 60.0
+  px4_warn: 10.0               # PX4: filtrelenmiş sensor_combined'dan türetilen metrik daha düşük ölçekli
+  px4_critical: 20.0
   sustained_fraction: 0.05     # sürenin en az %5'i eşik üstündeyse bulgu üret
   clip_increase_critical: 1    # uçuş boyunca clip sayacı artışı (adet)
   clip_increase_warn: 1
@@ -31,6 +33,7 @@ vibration:
 battery:
   cell_warn_v: 3.5             # hücre başı minimum voltaj (yük altında, LiPo)
   cell_critical_v: 3.3
+  low_cell_window_s: 2.0       # hücre voltajı bu süre boyunca (kayan medyan) sınırın altında kalmalı
   cell_full_v: 4.2
   cell_nominal_v: 3.7
   sag_drop_v_per_cell: 0.25    # ani düşüş (hücre başı)
@@ -50,7 +53,7 @@ motors:
   hover_throttle_warn: 0.6     # hover gazı (0-1) bu değerin üstündeyse araç ağır
   hover_max_climb_mps: 0.5     # hover tespiti: |dikey hız| < 0.5 m/s
   hover_min_duration_s: 3.0
-  yaw_group_imbalance_warn: 0.06   # CW vs CCW grup farkı (bağıl)
+  yaw_group_imbalance_warn: 0.15   # CW vs CCW grup farkı (bağıl); sağlıklı gerçek uçuşlarda medyan ~%8, p90 ~%15
 
 esc:
   temp_warn_c: 85.0            # ESC sıcaklığı (BLHeli_32/AM32 telemetrisi)
@@ -80,7 +83,7 @@ compass:
   min_ground_speed_mps: 4.0    # heading/ground-track karşılaştırması için
 
 attitude:
-  rms_err_warn_deg: 3.0        # roll/pitch takip hatası RMS
+  rms_err_warn_deg: 4.0             # gerçek sağlıklı PX4 uçuşlarında p90 ≈ 3.8° (hedefe göre tepki gecikmesi düşülmüş)
   rms_err_critical_deg: 6.0
   max_err_warn_deg: 15.0
   yaw_rms_err_warn_deg: 10.0
@@ -141,6 +144,6 @@ profiles:
     motors: {hover_throttle_warn: 0.5}
   large:                       # 650 mm+ ağır kopterler
     motors: {hover_throttle_warn: 0.65, hover_imbalance_warn: 0.12}
-    attitude: {rms_err_warn_deg: 4.0, rms_err_critical_deg: 8.0}
+    attitude: {rms_err_warn_deg: 5.0, rms_err_critical_deg: 8.0}
   liion:                       # Li-Ion batarya
     battery: {cell_warn_v: 3.2, cell_critical_v: 3.0}

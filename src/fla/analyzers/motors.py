@@ -112,7 +112,8 @@ class MotorAnalyzer(BaseAnalyzer):
                 ccw = np.mean([means.iloc[m - 1] for m, v in layout.items() if v[2] == 1])
                 cw = np.mean([means.iloc[m - 1] for m, v in layout.items() if v[2] == -1])
                 gdiff = (ccw - cw) / overall
-                if abs(gdiff) > float(c.get("yaw_group_imbalance_warn", 0.06)) and not out:
+                metrics["yaw_group_diff"] = float(gdiff)
+                if abs(gdiff) > float(c.get("yaw_group_imbalance_warn", 0.15)) and not out:
                     out.append(self._yaw_finding(dev, layout, metrics, group_diff=float(gdiff)))
 
         # ---------------------------------------------------------------- doyum

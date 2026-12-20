@@ -26,19 +26,33 @@ class ModeChangeAnalyzer(BaseAnalyzer):
         return any(e.get("type") == "mode" for e in log.events)
 
     def _rc_changed(self, log: FlightLog, t: float, tol: float) -> bool | None:
-        """Mod anahtarı kanalı ``t`` ± ``tol`` içinde değişti mi? (veri yoksa None)"""
+        """Bir mod anahtarı kanalı ``t`` ± ``tol`` içinde değişti mi? (veri yoksa None)
+
+        ArduPilot'ta tek mod kanalı (FLTMODE_CH) vardır. PX4'te mod kanalının yanında ayrı RTL, loiter,
+        offboard, kill vb. anahtarlar da mod değiştirir (RC_MAP_*_SW); hepsine bakılır.
+        """
         rc = log.rcin
         if rc is None:
             return None
-        ch = int(log.params.get("FLTMODE_CH", log.params.get("RC_MAP_FLTMODE", 5)) or 5)
-        col = f"c{ch}"
-        if col not in rc:
-            return None
-        s = rc[col]
-        win = s[(s.index >= t - tol - 0.5) & (s.index <= t + tol)]
-        if len(win) < 2:
-            return None
-        return bool(float(win.max()) - float(win.min()) > 50)
+        chans = {int(log.params.get("FLTMODE_CH", log.params.get("RC_MAP_FLTMODE", 5)) or 5)}
+        chans |= {
+            int(v)
+            for k, v in log.params.items()
+            if k.startswith("RC_MAP_") and (k.endswith("_SW") or k == "RC_MAP_FLTMODE") and v and int(v) > 0
+        }
+        seen = False
+        for ch in sorted(chans):
+            col = f"c{ch}"
+            if col not in rc:
+                continue
+            s = rc[col]
+            win = s[(s.index >= t - tol - 0.5) & (s.index <= t + tol)]
+            if len(win) < 2:
+                continue
+            seen = True
+            if float(win.max()) - float(win.min()) > 50:
+                return True
+        return False if seen else None
 
     def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:
         c = self.section(cfg, "security")

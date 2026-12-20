@@ -82,7 +82,7 @@ SCENARIOS: list[Scenario] = [
         s, faults=[Fault("bad_pid", t_start=20.0, t_end=65.0, magnitude=5.0, params={"freq_hz": 6.0})]),
         expected={"ATT_OSCILLATION"}, forbidden={"GPS_FIX_LOST", "BAT_LOW_CELL"}),
     Scenario(9, "strong_wind", "Kuvvetli rüzgâr", lambda s: _square(
-        s, faults=[Fault("wind", magnitude=14.0)]),
+        s, faults=[Fault("wind", magnitude=16.0)]),
         expected={"ATT_TRACKING_ERROR"}, forbidden={"GPS_FIX_LOST", "BAT_LOW_CELL"}),
     Scenario(10, "gps_spoofing", "GPS aldatma (sim.)", lambda s: _hover(
         s, hover_s=90.0, faults=[Fault("spoof", t_start=40.0, magnitude=3.0,

@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 
 from fla.analyzers.base import BaseAnalyzer
-from fla.analyzers.util import airborne_part, fmt_intervals, fmt_time, runs, total_duration
+from fla.analyzers.util import airborne_part, fmt_intervals, fmt_time, runs, sample_rate, total_duration
 from fla.models import Finding, FlightLog, Severity
 
 
@@ -73,7 +73,10 @@ class BatteryAnalyzer(BaseAnalyzer):
 
         # ---------------------------------------------------------------- hücre voltajı
         if cells:
-            cell = sm / cells
+            # Hücre voltajı sürekli seviyeden değerlendirilir (varsayılan 2 sn kayan medyan): kalkış/tırmanıştaki
+            # yarım saniyelik çökmeler ayrı (BAT_SAG) raporlanır, burada düşük batarya sayılmaz.
+            w = max(5, int(float(c.get("low_cell_window_s", 2.0)) * sample_rate(volt.index)))
+            cell = volt.rolling(w, center=True, min_periods=1).median() / cells
             vmin = float(cell.min())
             warn_v, crit_v = float(c.get("cell_warn_v", 3.5)), float(c.get("cell_critical_v", 3.3))
             sev = Severity.CRITICAL if vmin < crit_v else Severity.WARNING if vmin < warn_v else None

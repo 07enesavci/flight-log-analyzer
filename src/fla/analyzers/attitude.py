@@ -36,6 +36,29 @@ def _angle_rate(att: Any, dt: np.ndarray, min_dt: float = 0.02) -> np.ndarray:
     return np.asarray(np.nanmax(np.vstack(out), axis=0))
 
 
+def _response_lag(att: Any, max_lag_s: float) -> int:
+    """Aracın hedef tutumu izlerken doğal tepki gecikmesi (örnek sayısı).
+
+    Kapalı çevrimli kontrolcü hedefi her zaman bir miktar geriden izler (PX4'te ~0.1-0.2 s). Bu gecikme
+    takip hatası sayılırsa sağlıklı ama hareketli uçuşlarda (görev, manuel manevra) yanlış alarm çıkar.
+    ``max_lag_s``'e kadar roll+pitch hata karesini en aza indiren kaydırma seçilir.
+    """
+    fs = sample_rate(att.index)
+    kmax = max(0, min(int(max_lag_s * fs), len(att) // 4))
+    best, best_k = np.inf, 0
+    for k in range(kmax + 1):
+        e = np.concatenate(
+            [
+                (att["des_roll"].shift(k) - att["roll"]).to_numpy(),
+                (att["des_pitch"].shift(k) - att["pitch"]).to_numpy(),
+            ]
+        ).astype(float)
+        v = float(np.nanmean(e**2)) if np.isfinite(e).any() else np.inf
+        if v < best:
+            best, best_k = v, k
+    return best_k
+
+
 class AttitudeAnalyzer(BaseAnalyzer):
     name = "attitude"
     title_tr = "Tutum / PID"
@@ -89,8 +112,9 @@ class AttitudeAnalyzer(BaseAnalyzer):
             cut.append(jump_t)
         att_trk = att[att.index < min(cut) - 1.0] if cut else att
         if has_des and len(att_trk) >= 20:
-            err_r = (att_trk["des_roll"] - att_trk["roll"]).to_numpy(dtype=float)
-            err_p = (att_trk["des_pitch"] - att_trk["pitch"]).to_numpy(dtype=float)
+            lag = _response_lag(att_trk, float(c.get("max_response_lag_s", 0.25)))
+            err_r = (att_trk["des_roll"].shift(lag) - att_trk["roll"]).to_numpy(dtype=float)
+            err_p = (att_trk["des_pitch"].shift(lag) - att_trk["pitch"]).to_numpy(dtype=float)
             stats = {}
             for ax, e in (("roll", err_r), ("pitch", err_p)):
                 e = e[np.isfinite(e)]
@@ -99,7 +123,7 @@ class AttitudeAnalyzer(BaseAnalyzer):
             if stats:
                 worst = max(stats, key=lambda k: stats[k][0])
                 rms, p99 = stats[worst]
-                warn, crit = float(c.get("rms_err_warn_deg", 3.0)), float(c.get("rms_err_critical_deg", 6.0))
+                warn, crit = float(c.get("rms_err_warn_deg", 4.0)), float(c.get("rms_err_critical_deg", 6.0))
                 max_warn = float(c.get("max_err_warn_deg", 15.0))
                 if (rms > warn or p99 > max_warn) and not osc:
                     sev = Severity.CRITICAL if rms > crit else Severity.WARNING

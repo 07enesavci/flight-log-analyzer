@@ -329,3 +329,18 @@ def test_vehicle_gating_plane_and_rover() -> None:
     rover = _base_log(attitude=att)
     rover.vehicle_type = "rover"
     assert "attitude" in analyze_flight(rover).analyzers_skipped
+
+
+def test_px4_return_switch_is_pilot_mode_change() -> None:
+    """PX4: ayrı RTL anahtarı (RC_MAP_RETURN_SW) ile yapılan geçiş kumanda girişi sayılır."""
+    rc = pd.DataFrame({"c5": 1500.0, "c7": np.where(T > 50, 2000.0, 1000.0)}, index=T)
+    log = _base_log(rcin=rc)
+    log.autopilot = "px4"
+    log.params = {"RC_MAP_FLTMODE": 5.0, "RC_MAP_RETURN_SW": 7.0}
+    log.events += [
+        {"t": 0.5, "type": "mode", "mode": "POSCTL"},
+        {"t": 50.1, "type": "mode", "mode": "AUTO_RTL"},
+    ]
+    assert "SEC_MODE_NO_RC" not in _codes(_run("mode_changes", log))
+    log.params = {"RC_MAP_FLTMODE": 5.0}  # anahtar eşlenmemişse dış komut sayılır
+    assert "SEC_MODE_NO_RC" in _codes(_run("mode_changes", log))
