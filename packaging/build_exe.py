@@ -43,6 +43,9 @@ def main() -> None:
         "--collect-data", "fpdf",
         "--collect-data", "matplotlib",  # PDF grafikleri ve Türkçe karakterli DejaVu yazı tipi
         "--collect-submodules", "pyulog",
+        # pymavlink dialect'i çalışma anında import edilir; yoksa XML'den üretmeye çalışıp çöker (fla tlog / live)
+        "--hidden-import", "pymavlink.dialects.v10.ardupilotmega",
+        "--hidden-import", "pymavlink.dialects.v20.ardupilotmega",
         "--hidden-import", "sklearn.utils._typedefs",
         "--hidden-import", "pyarrow.vendored.version",
         # boyutu büyüten ve tek dosyada çalışmayan isteğe bağlı kısımlar

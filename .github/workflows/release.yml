@@ -35,6 +35,9 @@ jobs:
           "$exe" --version
           "$exe" demo smoke -s high_vibration
           "$exe" analyze smoke/03_high_vibration.bin -o smoke_out --pdf
+          python -c "from fla.sim.tlog_writer import TlogWriter as W; w=W(); [w.heartbeat(i, sysid=1, mav_type=2) for i in range(5)]; w.save('smoke/t.tlog')"
+          "$exe" tlog smoke/t.tlog || [ $? -eq 2 ]
+          "$exe" live smoke/t.tlog --json > /dev/null || [ $? -eq 2 ]
           ls smoke_out
       - uses: actions/upload-artifact@v7
         with:
