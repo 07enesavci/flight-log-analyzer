@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from fla.analyzers.base import BaseAnalyzer
-from fla.analyzers.util import altitude_series, fmt_time, throttle_series
+from fla.analyzers.util import airborne_intervals, altitude_series, fmt_time, throttle_series
 from fla.models import Finding, FlightLog, Severity
 
 NOTABLE = [
@@ -44,14 +44,33 @@ class EventsAnalyzer(BaseAnalyzer):
                 f"{fmt_time(e['t'])} {e.get('mode')} moduna geçiş ({e.get('reason_text')})" for e in fs_modes
             ]
             t0 = min(e["t"] for e in fs_events + fs_modes)
+            air = airborne_intervals(log, cfg)
+            in_air = [e for e in fs_events + fs_modes if any(a - 1.0 <= e["t"] <= b + 1.0 for a, b in air)]
+            if in_air:
+                sev, title, lead = (
+                    Severity.CRITICAL,
+                    "Failsafe tetiklendi",
+                    "Uçuş sırasında failsafe olayları: ",
+                )
+                rec = (
+                    "Failsafe nedenini ilgili modül bulgularından (batarya, GPS, EKF, kumanda) inceleyin. "
+                    "Failsafe eylemlerinin (RTL/LAND) beklendiği gibi çalıştığını doğrulayın."
+                )
+            else:
+                sev, title = Severity.WARNING, "Failsafe yerde tetiklendi (kalkıştan önce / inişten sonra)"
+                lead = "Araç yerdeyken failsafe olayları: "
+                rec = (
+                    "Yerde tetiklenen failsafe uçuşu doğrudan etkilememiştir, ancak nedeni giderilmeden kalkış "
+                    "yapılmamalıdır: batarya failsafe'i için bataryanın dolu olduğunu ve BATT_LOW_VOLT / "
+                    "BATT_ARM_VOLT eşiklerinin hücre sayısına uygun olduğunu kontrol edin."
+                )
             out.append(
                 self.finding(
                     "EVT_FAILSAFE",
-                    Severity.CRITICAL,
-                    "Failsafe tetiklendi",
-                    "Uçuş sırasında failsafe olayları: " + "; ".join(lines[:6]) + ".",
-                    "Failsafe nedenini ilgili modül bulgularından (batarya, GPS, EKF, kumanda) inceleyin. "
-                    "Failsafe eylemlerinin (RTL/LAND) beklendiği gibi çalıştığını doğrulayın.",
+                    sev,
+                    title,
+                    lead + "; ".join(lines[:6]) + ".",
+                    rec,
                     t_start=t0 - float(c.get("pre_crash_window_s", 10.0)) / 2,
                     t_end=t0 + 5.0,
                     metrics={"failsafe_count": len(fs_events) + len(fs_modes)},

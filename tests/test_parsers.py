@@ -357,3 +357,50 @@ def test_px4_accel_fifo_matches_simulation(tmp_path: Path) -> None:
     first = b[b["batch"] == 0]
     np.testing.assert_allclose(first["acc_z"].to_numpy(), ref[0, :1024, 2], atol=0.5 / 208 + 1e-4)
     assert np.allclose(np.diff(first.index.to_numpy()), 1e-3, atol=1e-6)  # örnekler 1 ms aralıklı
+
+
+# ---------------------------------------------------------------------- eski (ArduPilot ≤3.4, TimeMS) loglar
+def test_legacy_timems_log(tmp_path: Path) -> None:
+    from fla.analyzers.util import airborne_intervals
+    from fla.sim.dataflash_writer import DataFlashWriter
+
+    w = DataFlashWriter()
+    w.add_format("MSG", "Z", "Message")
+    w.add_format("PARM", "Nf", "Name,Value")
+    w.add_format("ATT", "IccccCC", "TimeMS,DesRoll,Roll,DesPitch,Pitch,DesYaw,Yaw")
+    w.add_format("CTUN", "Ihhhffecchh", "TimeMS,ThrIn,AngBst,ThrOut,DAlt,Alt,BarAlt,DSAlt,SAlt,DCRt,CRt")
+    w.add_format("RCOU", "Ihhhhhhhh", "TimeMS,Ch1,Ch2,Ch3,Ch4,Ch5,Ch6,Ch7,Ch8")
+    w.add_format("EKF4", "IcccccccbbBB", "TimeMS,SV,SP,SH,SMX,SMY,SMZ,SVT,OFN,EFE,FS,StaticMode")
+    w.add_format("MODE", "Mh", "Mode,ThrCrs")
+    w.add_format("EV", "B", "Id")
+    w.add_record("MSG", Message="ArduCopter V3.3-dev (7f383fac)")
+    w.add_record("PARM", Name="FRAME", Value=1.0)
+    t = np.arange(0, 60, 0.1)
+    ms = (t * 1000).astype(np.int64) + 5000
+    alt = np.clip(np.minimum(t - 10, 50 - t), 0, 0.8)  # alçak hover: irtifa eşiğinin (1 m) altında
+    w.add_records("ATT", {"TimeMS": ms, "Roll": 1.0, "Pitch": -1.0, "Yaw": 90.0})
+    w.add_records("CTUN", {"TimeMS": ms, "ThrOut": np.where(alt > 0, 550, 0), "Alt": alt, "CRt": 0})
+    w.add_records("RCOU", {"TimeMS": ms, **{f"Ch{k}": np.where(alt > 0, 1550, 1000) for k in range(1, 5)}})
+    w.add_records("EKF4", {"TimeMS": ms, "SV": 0.1, "SMX": 0.2, "SMY": -0.7, "SMZ": 0.1})
+    for at, eid in ((9.0, 10), (10.5, 28), (50.5, 18), (55.0, 11)):  # ARM, NOT_LANDED, LAND_COMPLETE, DISARM
+        w.add_record("EV", Id=eid, at_us=int(at * 1e6) + 5_000_000 + 50)
+    w.add_record("MODE", Mode=2, ThrCrs=0, at_us=int(30e6) + 5_000_050)
+    p = w.write(tmp_path / "old.bin")
+    lg = load_log(p, use_cache=False)
+    # zaman damgasız EV/MODE dosya sırasından zaman alır
+    ev = {e.get("name") or e["type"]: e["t"] for e in lg.events}
+    assert (
+        abs(ev["arm"] - 9.0) < 0.15
+        and abs(ev["NOT_LANDED"] - 10.5) < 0.15
+        and abs(ev["disarm"] - 55.0) < 0.15
+    )
+    mode = next(e for e in lg.events if e["type"] == "mode")
+    assert abs(mode["t"] - 30.0) < 0.15
+    assert lg.motors is not None and list(lg.motors.columns)[:4] == ["m1", "m2", "m3", "m4"]
+    assert lg.ctun is not None and abs(float(lg.ctun["thr_out"].max()) - 0.55) < 1e-6  # 0-1000 → 0-1
+    assert (
+        lg.ekf is not None and abs(float(lg.ekf["mag_ratio"].max()) - 0.7) < 0.011
+    )  # max(|SMX|,|SMY|,|SMZ|)
+    # irtifa 1 m'yi geçmese de otopilotun iniş algılayıcısı uçuşu gösterir
+    air = airborne_intervals(lg)
+    assert len(air) == 1 and abs(air[0][0] - 10.5) < 0.3 and abs(air[0][1] - 50.5) < 0.3

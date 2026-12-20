@@ -35,7 +35,7 @@ GPS_LEAP_SECONDS = 18
 
 NEEDED_TYPES = [
     "VIBE", "BAT", "CURR", "GPS", "ATT", "RCOU", "RCIN", "MAG", "MAG2", "MAG3", "XKF4", "NKF4", "POWR",
-    "BARO", "CTUN", "IMU", "IMU2", "IMU3", "MODE", "ERR", "EV", "ARM", "MSG", "PARM", "CMD", "MAVC", "VER",
+    "BARO", "CTUN", "IMU", "IMU2", "IMU3", "MODE", "ERR", "EV", "ARM", "MSG", "PARM", "CMD", "MAVC", "VER", "EKF4",
     "ISBH", "ISBD", "ESC",
 ]  # fmt: skip
 
@@ -80,6 +80,7 @@ class _Source:
         self.bad_bytes = 0
         self.truncated = False
         self._frames: dict[str, pd.DataFrame] = {}
+        self._adapted: dict[str, pd.DataFrame] = {}
         self._fmt_chars: dict[str, dict[str, str]] = {}
         try:
             self._df = read_dataflash(path)
@@ -93,9 +94,36 @@ class _Source:
             self._frames = _frames_via_pymavlink(path, NEEDED_TYPES)
 
     def get(self, name: str) -> pd.DataFrame | None:
+        if name in self._adapted:
+            return self._adapted[name]
         df = self._df.get(name) if self._df is not None else self._frames.get(name)
         if df is None or df.empty:
             return None
+        df = self._adapt_legacy(name, df)
+        self._adapted[name] = df
+        return df
+
+    def _adapt_legacy(self, name: str, df: pd.DataFrame) -> pd.DataFrame:
+        """ArduPilot 3.3 öncesi (TimeMS çağı) logları yeni alan adlarına çevirir."""
+        cols = set(df.columns)
+        if name.startswith("GPS") and {"T", "Week", "TimeMS"} <= cols and "TimeUS" not in cols:
+            # eski GPS: TimeMS = GPS hafta zamanı (ms), T = açılıştan beri ms
+            df = df.assign(TimeUS=df["T"].to_numpy(dtype=np.float64) * 1000.0)
+        elif "TimeUS" not in cols and "TimeMS" not in cols and name not in ("FMT", "FMTU", "UNIT", "MULT"):
+            est = self._df.estimate_time_us(name) if self._df is not None else None
+            if est is not None and len(est) == len(df):
+                df = df.assign(TimeUS=est)
+        if name == "RCOU" and "Ch1" in cols and "C1" not in cols:
+            df = df.rename(columns={f"Ch{k}": f"C{k}" for k in range(1, 15)})
+        elif name == "CTUN" and "ThrOut" in cols and "ThO" not in cols:
+            ren = {"ThrOut": "ThO", "ThrIn": "ThI", "BarAlt": "BAlt", "AngBst": "ABst"}
+            df = df.rename(columns={k: v for k, v in ren.items() if k in cols})
+            if self.fmt_char("CTUN", "ThrOut") in ("h", "H", "i") or float(df["ThO"].abs().max()) > 1.5:
+                df["ThO"] = df["ThO"].astype(float) / 1000.0  # 0-1000 → 0-1
+                if "ThI" in df:
+                    df["ThI"] = df["ThI"].astype(float) / 1000.0
+        elif name == "EKF4" and "SM" not in cols and {"SMX", "SMY", "SMZ"} <= cols:
+            df = df.assign(SM=df[["SMX", "SMY", "SMZ"]].abs().max(axis=1))
         return df
 
     def fmt_char(self, msg: str, col: str) -> str | None:
@@ -442,6 +470,8 @@ def parse_ardupilot(path: str | Path, keep_raw: bool = False) -> FlightLog:
     ekf_raw = src.get("XKF4")
     if ekf_raw is None:
         ekf_raw = src.get("NKF4")
+    if ekf_raw is None:
+        ekf_raw = src.get("EKF4")  # ArduPilot ≤3.4 (EKF1)
     if ekf_raw is not None:
         flight.ekf = _build(
             _select_instance(ekf_raw, 0),

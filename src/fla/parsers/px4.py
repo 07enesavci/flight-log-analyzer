@@ -73,11 +73,7 @@ def _px4_accel_fifo(tp: Any, t0: int, batch_len: int = 1024, max_batches: int = 
     # kesintisiz parçalar (boşluk > 1.5 örnek aralığı) → batch_len'lik batch'ler
     gap = np.flatnonzero(np.diff(t) > 1.5 / rate) + 1
     bounds = np.concatenate([[0], gap, [len(t)]])
-    starts = [
-        s
-        for a, b in itertools.pairwise(bounds)
-        for s in range(a, b - batch_len + 1, batch_len)
-    ]
+    starts = [s for a, b in itertools.pairwise(bounds) for s in range(a, b - batch_len + 1, batch_len)]
     if not starts:
         return None
     if len(starts) > max_batches:
@@ -417,6 +413,18 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:
                         "failsafe": in_fs, "text": f"Mod: {mode}" + (" (failsafe)" if in_fs else ""),
                     })  # fmt: skip
                     prev_nav = n
+    _, ld = tp.get("vehicle_land_detected")
+    if ld is not None and "landed" in ld:
+        # PX4 iniş algılayıcısı: ArduPilot EV 28/18 ile aynı adlarla (havada kalma tespiti için)
+        tl = (ld["timestamp"].astype(np.float64) - t0) / 1e6
+        landed = np.asarray(ld["landed"]).astype(bool)
+        for i in range(len(tl)):
+            if i == 0 and landed[0]:
+                continue
+            if i == 0 or landed[i] != landed[i - 1]:
+                events.append({"t": float(tl[i]), "type": "event", "id": 18 if landed[i] else 28,
+                               "name": "LAND_COMPLETE" if landed[i] else "NOT_LANDED",
+                               "text": "iniş tamamlandı" if landed[i] else "kalkış (yerde değil)"})  # fmt: skip
     messages = []
     for m in ulog.logged_messages:
         tm = (int(m.timestamp) - t0) / 1e6

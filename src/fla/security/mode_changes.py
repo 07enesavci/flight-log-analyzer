@@ -58,6 +58,8 @@ class ModeChangeAnalyzer(BaseAnalyzer):
             prev_mode = mode
             if not in_intervals(np.array([e["t"]]), armed)[0]:
                 continue
+            if e["t"] < 1.0:
+                continue  # log açılışında yazılan başlangıç modu: değişiklik değil
             rname = e.get("reason_name")
             if e.get("failsafe") or any(abs(e["t"] - tf) < 3 for tf in failsafe_t):
                 continue
@@ -70,6 +72,8 @@ class ModeChangeAnalyzer(BaseAnalyzer):
                 continue
             if rc is True and rname in (None, "UNKNOWN"):
                 continue  # PX4 / neden bilinmiyor ama RC değişti → pilot
+            if rc is None and rname in (None, "UNKNOWN"):
+                continue  # ne neden kaydı ne kumanda verisi var: kanıt yok, alarm verme
             external.append(e)
             if mode in RETURN_MODES or mode in PX4_RETURN_STATES:
                 returns.append(e)

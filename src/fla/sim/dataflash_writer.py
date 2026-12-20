@@ -49,8 +49,14 @@ class DataFlashWriter:
         return type_id
 
     # ------------------------------------------------------------------ kayıtlar
-    def add_records(self, name: str, values: Mapping[str, Any], n: int | None = None) -> None:
-        """Bir mesaj tipine toplu kayıt ekler. ``values`` sütun → dizi/skaler."""
+    def add_records(
+        self, name: str, values: Mapping[str, Any], n: int | None = None, at_us: Any = None
+    ) -> None:
+        """Bir mesaj tipine toplu kayıt ekler. ``values`` sütun → dizi/skaler.
+
+        ``at_us``: zaman alanı olmayan mesajların (eski loglardaki EV/MODE gibi) dosyada hangi zamandaki
+        kayıtların arasına yazılacağı (µs). Verilmezse dosyanın başına yazılırlar.
+        """
         type_id, fmt, cols, dt = self._formats[name]
         if n is None:
             lens = [len(np.atleast_1d(v)) for v in values.values() if not isinstance(v, (str, bytes))]
@@ -75,15 +81,19 @@ class DataFlashWriter:
                 rec[col] = np.asarray(v)
         time_col = "TimeUS" if "TimeUS" in cols else ("TimeMS" if "TimeMS" in cols else None)
         if time_col is None:
-            t = np.zeros(n, dtype=np.int64)
+            t = (
+                np.zeros(n, dtype=np.int64)
+                if at_us is None
+                else np.broadcast_to(np.asarray(at_us, np.int64), (n,))
+            )
         else:
             t = rec[time_col].astype(np.int64) * (1000 if time_col == "TimeMS" else 1)
         rows = rec.view(np.uint8).reshape(n, dt.itemsize)
         self._chunks.append((t, rows, self._order))
         self._order += 1
 
-    def add_record(self, name: str, **values: Any) -> None:
-        self.add_records(name, {k: [v] for k, v in values.items()}, n=1)
+    def add_record(self, name: str, at_us: Any = None, **values: Any) -> None:
+        self.add_records(name, {k: [v] for k, v in values.items()}, n=1, at_us=at_us)
 
     # ------------------------------------------------------------------ yazma
     def _fmt_bytes(self) -> bytes:

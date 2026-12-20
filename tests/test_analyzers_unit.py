@@ -297,3 +297,17 @@ def test_motor_harmonic_from_esc_rpm() -> None:
     assert motor_harmonic(log, CFG, 100.0)["harmonic"] == 1.0  # type: ignore[index]
     assert motor_harmonic(log, CFG, 147.0)["harmonic"] == 0.0  # type: ignore[index]  # rezonans
     assert motor_harmonic(_base_log(), CFG, 100.0) is None  # ESC telemetrisi yok
+
+
+def test_failsafe_on_ground_is_warning() -> None:
+    log = _base_log()
+    log.events = [
+        {"t": 2.0, "type": "arm", "text": "arm"},
+        {"t": 3.0, "type": "failsafe", "text": "batarya failsafe: TETİKLENDİ"},
+        *log.events,
+    ]
+    fs = next(f for f in _run("events", log) if f.code == "EVT_FAILSAFE")
+    assert fs.severity is Severity.WARNING and "yerde" in fs.title
+    log.events.append({"t": 50.0, "type": "failsafe", "text": "GPS failsafe"})
+    fs = next(f for f in _run("events", log) if f.code == "EVT_FAILSAFE")
+    assert fs.severity is Severity.CRITICAL

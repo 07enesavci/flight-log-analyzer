@@ -90,6 +90,7 @@ class DataFlashLog:
     path: str
     formats: dict[str, MessageFormat] = field(default_factory=dict)
     offsets: dict[int, np.ndarray] = field(default_factory=dict)
+    _time_ref: tuple[np.ndarray, np.ndarray] | None = field(default=None, repr=False)
     bad_bytes: int = 0
     truncated: bool = False
     _buf: np.ndarray | None = None
@@ -109,6 +110,42 @@ class DataFlashLog:
     def has(self, name: str) -> bool:
         fmt = self.formats.get(name)
         return fmt is not None and len(self.offsets.get(fmt.type_id, ())) > 0
+
+    def estimate_time_us(self, name: str) -> np.ndarray | None:
+        """Zaman alanı olmayan mesajlar (eski loglarda EV, MODE, MSG, ERR) için zaman tahmini (µs).
+
+        Her kayda, dosyada kendisinden önce gelen en yakın zaman damgalı kaydın zamanı verilir
+        (pymavlink de böyle yapar). Referans olarak en çok kaydı olan zaman damgalı tip kullanılır.
+        """
+        fmt = self.formats.get(name)
+        offs = self.offsets.get(fmt.type_id) if fmt is not None else None
+        if offs is None or len(offs) == 0:
+            return None
+        if self._time_ref is None:
+            best: tuple[int, str, str] | None = None
+            for n, f in self.formats.items():
+                col = "TimeUS" if "TimeUS" in f.columns else "TimeMS" if "TimeMS" in f.columns else None
+                # eski GPS'te TimeMS GPS hafta zamanıdır, açılış zamanı değil
+                if col is None or n.startswith("GPS"):
+                    continue
+                cnt = len(self.offsets.get(f.type_id, ()))
+                if cnt and (best is None or cnt > best[0]):
+                    best = (cnt, n, col)
+            if best is None:
+                self._time_ref = (np.zeros(0, dtype=np.int64), np.zeros(0))
+            else:
+                _, n, col = best
+                ref = self.get(n)
+                assert ref is not None
+                t_us = ref[col].to_numpy(dtype=np.float64) * (1.0 if col == "TimeUS" else 1000.0)
+                ref_offs = self.offsets[self.formats[n].type_id]
+                order = np.argsort(ref_offs, kind="stable")
+                self._time_ref = (ref_offs[order], t_us[order])
+        r_offs, r_t = self._time_ref
+        if len(r_offs) == 0:
+            return None
+        i = np.searchsorted(r_offs, offs, side="right") - 1
+        return np.asarray(r_t[np.clip(i, 0, len(r_t) - 1)], dtype=np.float64)
 
     def get(self, name: str) -> pd.DataFrame | None:
         """Mesaj tipini DataFrame olarak döndürür (ölçekler uygulanmış, metinler str)."""

@@ -124,8 +124,37 @@ def airborne_intervals(log: FlightLog, cfg: dict[str, Any] | None = None) -> lis
             t, armed
         )
         iv = runs(mask, t, 0.0)
-    iv = merge_intervals(iv, gap=2.0)
+    iv = merge_intervals(iv + land_detector_intervals(log), gap=2.0)
     return [(a, b) for a, b in iv if b - a >= min_s]
+
+
+def land_detector_intervals(log: FlightLog) -> list[tuple[float, float]]:
+    """Otopilotun kendi iniş algılayıcısına göre havada geçen aralıklar.
+
+    ArduPilot ``EV`` 28 (NOT_LANDED) → 18 (LAND_COMPLETE), PX4 ``vehicle_land_detected``. Barometre
+    kayması veya alçak (≈1 m) hover'da irtifa eşiği yetmediğinde uçuşu yine yakalar. Disarm da uçuşu bitirir.
+    """
+    evs = sorted(
+        (
+            e
+            for e in log.events
+            if e.get("name") in ("NOT_LANDED", "LAND_COMPLETE") or e.get("type") == "disarm"
+        ),
+        key=lambda e: e["t"],
+    )
+    out: list[tuple[float, float]] = []
+    start: float | None = None
+    for e in evs:
+        if e.get("name") == "NOT_LANDED":
+            if start is None:
+                start = float(e["t"])
+        elif start is not None:
+            out.append((start, float(e["t"])))
+            start = None
+    if start is not None:
+        out.append((start, log.duration_s))
+    armed = log.armed_intervals()
+    return [(max(a, x), min(b, y)) for a, b in out for x, y in armed if min(b, y) > max(a, x)]
 
 
 def airborne_mask(
