@@ -74,6 +74,7 @@ $ fla analyze 03_high_vibration.bin
 | `fla params LOG [--grep ATC] [--changes]` | Parametreler ve uçuşta değişenler |
 | `fla compare ONCE.bin SONRA.bin` | Öncesi/sonrası karşılaştırma |
 | `fla swarm iha1.bin iha2.bin ... --min-sep 3` | Sürü analizi + filo raporu |
+| `fla live udpin:0.0.0.0:14550 [--record ucus.tlog]` | Canlı telemetri izleme: titreşim, batarya, GPS, EKF, ESC, motor doyumu, bağlantı kaybı için anlık uyarı (UDP/TCP/seri port veya `.tlog` yeniden oynatma) |
 | `fla tlog UCUS.tlog [--commands]` | Telemetri bağlantısı güvenlik denetimi: MAVLink imzalama, MAVLink1, komut kaynakları, bilinmeyen GCS |
 | `fla ask LOG "Neden irtifa tutmadı?"` | Yerel LLM'e soru (Ollama) |
 | `fla ml train NORMAL_LOGLAR/` · `fla ml evaluate` | Kendi normal uçuşlarınızla model eğitimi; kural/ML/hibrit karşılaştırması |

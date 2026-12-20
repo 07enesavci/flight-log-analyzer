@@ -50,10 +50,10 @@ class TlogWriter:
         self.records.append(struct.pack(">Q", self.t0_us + int(t_s * 1e6)) + bytes(buf))
 
     def heartbeat(self, t_s: float, sysid: int, mav_type: int, compid: int = 1, **kw: Any) -> None:
-        self.add(t_s, "heartbeat", sysid=sysid, compid=compid, type=mav_type, autopilot=3 if mav_type != 6 else 8,
-                 mavlink_version=3, **kw)  # fmt: skip
+        kw.setdefault("autopilot", 3 if mav_type != 6 else 8)
+        self.add(t_s, "heartbeat", sysid=sysid, compid=compid, type=mav_type, mavlink_version=3, **kw)
 
     def save(self, path: str | Path) -> Path:
         p = Path(path)
-        p.write_bytes(b"".join(self.records))
+        p.write_bytes(b"".join(sorted(self.records, key=lambda r: r[:8])))  # zaman sırası (sıralama kararlı)
         return p

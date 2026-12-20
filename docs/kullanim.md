@@ -69,6 +69,39 @@ Loglar GPS zamanıyla senkronize edilir. GPS yoksa ilk arm anına göre yaklaş�
 {"offsets": {"iha1": [0, -10], "iha2": [0, 0], "iha3": [0, 10]}}
 ```
 
+## Canlı izleme (fla live)
+
+Uçuş sırasında telemetri akışını izler ve log analizindeki kuralların canlı sürümleriyle anında uyarır.
+
+```bash
+fla live udpin:0.0.0.0:14550                  # SITL veya MAVProxy/Mission Planner'ın UDP çıkışı
+fla live tcp:127.0.0.1:5760                   # SITL TCP portu
+fla live COM5 --baud 57600                    # telemetri telsizi (Linux: /dev/ttyUSB0)
+fla live udpin:0.0.0.0:14550 --record u.tlog  # akışı .tlog olarak kaydet (sonra: fla tlog u.tlog)
+fla live ucus.tlog                            # kayıtlı akışı aynı kurallarla yeniden oynat
+fla live udpin:0.0.0.0:14550 --json           # her uyarı bir JSON satırı (başka programlara aktarmak için)
+```
+
+Telsiz tek bir programa bağlanabilir. Mission Planner/QGC açıkken onların MAVLink yönlendirme (forwarding)
+özelliğiyle bir UDP portuna kopya gönderin ve `fla live` ile o portu dinleyin.
+
+| Uyarı | Koşul |
+|---|---|
+| `LIVE_VIB_HIGH` / `LIVE_VIB_CRITICAL` | Arm'lıyken 3 sn titreşim medyanı uyarı / kritik eşiğin üstünde (PX4 ölçeği ayrı) |
+| `LIVE_VIB_CLIPPING` | İvmeölçer clipping sayacı arttı |
+| `LIVE_BAT_LOW` / `LIVE_BAT_CRITICAL` | 2 sn hücre voltajı medyanı < 3.5 V / < 3.3 V |
+| `LIVE_GPS_BAD` | 2 sn boyunca fix < 3D veya < 6 uydu |
+| `LIVE_EKF` / `LIVE_EKF_ELEVATED` | EKF varyans oranı > 1 / > 0.8 |
+| `LIVE_ESC_TEMP_n`, `LIVE_ESC_DROPOUT` | ESC sıcaklığı yüksek; bir motor dururken diğerleri dönüyor |
+| `LIVE_MOT_SATURATION` | Son 10 sn'nin %20'sinden fazlasında motor çıkışı maksimuma yakın |
+| `LIVE_ATT_TILT` | Eğim > 70° |
+| `LIVE_VCC` | Uçuş kontrolcüsü beslemesi 4.8–5.3 V dışında |
+| `LIVE_LINK_LOST` | 3 sn heartbeat yok (arm'lıyken kritik) |
+| `LIVE_UNSIGNED` | Paketler imzasız |
+| `LIVE_STATUSTEXT` | Aracın hata/kritik seviyeli mesajları |
+
+Aynı uyarı 30 sn içinde tekrarlanmaz. Kritik uyarı olduysa komut 2 çıkış koduyla biter.
+
 ## Telemetri bağlantısı denetimi (.tlog)
 
 ```bash

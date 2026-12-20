@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import time
 import webbrowser
 from pathlib import Path
 from typing import Any
@@ -608,6 +609,115 @@ def tlog(
             f"[{color}]● {escape(f.title)}[/] [dim]({f.code})[/]\n  {escape(f.description)}\n  [dim]→ {escape(f.recommendation)}[/]"
         )
     if any(f.severity.value == "critical" for f in a.findings):
+        raise typer.Exit(2)
+
+
+def _live_panel(mon: Any, connection: str) -> Any:
+    from rich.console import Group
+
+    st = mon.state
+
+    def g(k: str, fmt: str = "{}", none: str = "-") -> str:
+        v = st.get(k)
+        return none if v is None else fmt.format(v)
+
+    t = Table.grid(padding=(0, 2))
+    t.add_column(style="bold")
+    t.add_column()
+    arm = "[red]ARM[/]" if mon.armed else "[green]disarm[/]"
+    t.add_row(
+        "Bağlantı",
+        f"{escape(connection)} · sysid {g('sysid')} · {g('autopilot')} · {arm} · {g('packets')} paket",
+    )
+    bat = f"{g('voltage', '{:.2f} V')} · hücre {g('cell_v', '{:.2f} V')} ({g('cells', '{}S')})"
+    bat += f" · {g('current', '{:.1f} A')} · %{g('remaining')}"
+    t.add_row("Batarya", bat)
+    t.add_row("GPS", f"fix {g('gps_fix')} · {g('sats')} uydu · HDOP {g('hdop', '{:.1f}')}")
+    vib = st.get("vibe")
+    t.add_row(
+        "Titreşim", "x/y/z " + ("/".join(f"{v:.1f}" for v in vib) if vib else "-") + f" m/s² · EKF {g('ekf')}"
+    )
+    t.add_row(
+        "Tutum",
+        f"roll {g('roll')}° · pitch {g('pitch')}° · irtifa {g('alt_rel', '{:.1f} m')} · Vcc {g('vcc', '{:.2f} V')}",
+    )
+    if st.get("esc_temp"):
+        t.add_row(
+            "ESC",
+            " · ".join(
+                f"{k}: {v}°C/{st.get('esc_rpm', {}).get(k, '-')} rpm"
+                for k, v in sorted(st["esc_temp"].items())
+            ),
+        )
+    if st.get("motors"):
+        t.add_row("Motor PWM", " ".join(str(v) for v in st["motors"]))
+    at = Table(title="Son uyarılar", header_style="bold", expand=True)
+    for col in ("Saat", "Seviye", "Uyarı"):
+        at.add_column(col)
+    for a in mon.alerts[-8:][::-1]:
+        color = {"critical": "red", "warning": "yellow"}.get(a.severity.value, "cyan")
+        at.add_row(time.strftime("%H:%M:%S", time.localtime(a.t)) if a.t > 1e9 else f"{a.t:.0f}",
+                   f"[{color}]{a.severity.value}[/]", escape(a.message))  # fmt: skip
+    return Panel(Group(t, at), title="fla live — canlı telemetri (Ctrl+C ile çık)", expand=False)
+
+
+@app.command()
+def live(
+    connection: str = typer.Argument(
+        ...,
+        help="udpin:0.0.0.0:14550, tcp:127.0.0.1:5760, COM5, /dev/ttyUSB0 veya yeniden oynatma için .tlog",
+    ),
+    baud: int = typer.Option(57600, "--baud", "-b", help="Seri port hızı."),
+    duration: float | None = typer.Option(None, "--duration", "-d", help="Bu kadar saniye sonra dur."),
+    record: Path | None = typer.Option(None, "--record", "-r", help="Akışı .tlog olarak kaydet."),
+    json_out: bool = typer.Option(
+        False, "--json", help="Her uyarıyı bir JSON satırı olarak yaz (panel yok)."
+    ),
+    config: Path | None = typer.Option(None, "--config", "-c", help="Kendi eşik dosyanız (YAML)."),
+    profile: str | None = typer.Option(None, "--profile", "-p", help="Araç profili: small, large, liion..."),
+) -> None:
+    """Canlı MAVLink telemetrisini izler: titreşim, batarya, GPS, EKF, ESC, doyum, bağlantı kaybı uyarıları."""
+    from fla.config import load_config
+    from fla.live import run
+
+    cfg = load_config(config, profile)
+    if json_out:
+
+        def emit(mon: Any, new: list[Any]) -> None:
+            for a in new:
+                sys.stdout.buffer.write(json.dumps(a.to_dict(), ensure_ascii=False).encode("utf-8") + b"\n")
+                sys.stdout.flush()
+
+        mon = run(
+            connection,
+            cfg,
+            baud=baud,
+            duration_s=duration,
+            record=str(record) if record else None,
+            on_update=emit,
+        )
+    else:
+        from rich.live import Live
+
+        last = [0.0]
+        with Live(console=console, refresh_per_second=4, transient=False) as lv:
+
+            def update(mon: Any, new: list[Any]) -> None:
+                now = time.monotonic()
+                if new or now - last[0] > 0.25:
+                    last[0] = now
+                    lv.update(_live_panel(mon, connection))
+
+            mon = run(connection, cfg, baud=baud, duration_s=duration, record=str(record) if record else None,
+                      on_update=update)  # fmt: skip
+            lv.update(_live_panel(mon, connection))
+        n = {s: sum(a.severity.value == s for a in mon.alerts) for s in ("critical", "warning")}
+        console.print(
+            f"{mon.state.get('packets', 0)} paket işlendi · {n['critical']} kritik, {n['warning']} uyarı"
+        )
+        if record:
+            console.print(f"Kayıt: {record} (sonra: fla tlog {record})")
+    if any(a.severity.value == "critical" for a in mon.alerts):
         raise typer.Exit(2)
 
 
