@@ -9,6 +9,8 @@
 ```powershell
 # Python yoksa: https://www.python.org/downloads/ (kurulumda "Add to PATH" işaretleyin)
 # veya: winget install Python.Python.3.12
+git clone https://github.com/07enesavci/flight-log-analyzer.git
+cd flight-log-analyzer
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -e ".[all]"       # kaynak koddan
@@ -20,6 +22,8 @@ PowerShell betik çalıştırmayı engelliyorsa bir kez şunu çalıştırın: `
 ### Linux / macOS
 
 ```bash
+git clone https://github.com/07enesavci/flight-log-analyzer.git
+cd flight-log-analyzer
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[all]"
@@ -36,11 +40,11 @@ uv venv && uv pip install -e ".[all]"
 
 | Komut | İçerik |
 |---|---|
-| `pip install flight-log-analyzer` | Çekirdek: ayrıştırıcılar, analizler, CLI, HTML/PDF rapor, ML (scikit-learn) |
-| `pip install "flight-log-analyzer[web]"` | + Streamlit web arayüzü |
-| `pip install "flight-log-analyzer[api]"` | + FastAPI REST servisi |
-| `pip install "flight-log-analyzer[deep]"` | + PyTorch (LSTM autoencoder) |
-| `pip install "flight-log-analyzer[all]"` | Hepsi (PyTorch hariç) |
+| `pip install -e .` | Çekirdek: ayrıştırıcılar, analizler, CLI, HTML/PDF rapor, ML (scikit-learn) |
+| `pip install -e ".[web]"` | + Streamlit web arayüzü |
+| `pip install -e ".[api]"` | + FastAPI REST servisi |
+| `pip install -e ".[deep]"` | + PyTorch (LSTM autoencoder) |
+| `pip install -e ".[all]"` | Hepsi (PyTorch hariç) |
 | `pip install "flight-log-analyzer[dev]"` | Geliştirici araçları (pytest, ruff, mypy) |
 
 LLM özelliği ek Python paketi gerektirmez. Yerel bir LLM sunucusu yeterlidir (aşağıya bakın).

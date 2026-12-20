@@ -25,10 +25,16 @@ Mission Planner veya Flight Review ile log incelemek, hangi grafiğe neden bakı
 ## Hızlı başlangıç
 
 ```bash
-pip install "flight-log-analyzer[all]"      # veya kaynak koddan: pip install -e ".[all]"
+git clone https://github.com/07enesavci/flight-log-analyzer.git
+cd flight-log-analyzer
+python -m venv .venv
+# Windows: .venv\Scripts\activate      Linux/macOS: source .venv/bin/activate
+pip install -e ".[all]"
 fla demo                                    # örnek loglar üretir ve analiz eder
 fla analyze ucus.bin --open                 # kendi logunuz: terminal özeti + HTML rapor
 ```
+
+Paket henüz PyPI'da yayımlanmadı; kaynak koddan kurulur.
 
 Web arayüzü için `fla web` yazın, tarayıcıda http://localhost:8501 açılır.
 

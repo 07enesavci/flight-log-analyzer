@@ -15,7 +15,8 @@
 ## Üç komutta başlangıç
 
 ```bash
-pip install "flight-log-analyzer[all]"
+git clone https://github.com/07enesavci/flight-log-analyzer.git && cd flight-log-analyzer
+pip install -e ".[all]"       # tercihen bir sanal ortamda (python -m venv .venv)
 fla demo                      # örnek loglar üretir ve analiz eder
 fla analyze ucus.bin --open   # kendi logunuz
 ```

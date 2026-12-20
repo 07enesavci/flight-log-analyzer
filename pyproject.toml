@@ -65,8 +65,8 @@ all = ["flight-log-analyzer[web,api,llm]"]
 fla = "fla.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/flight-log-analyzer/flight-log-analyzer"
-Documentation = "https://github.com/flight-log-analyzer/flight-log-analyzer/tree/main/docs"
+Homepage = "https://github.com/07enesavci/flight-log-analyzer"
+Documentation = "https://github.com/07enesavci/flight-log-analyzer/tree/main/docs"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fla"]
