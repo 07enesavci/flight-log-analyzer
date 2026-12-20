@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,7 @@ import numpy as np
 
 from fla.analyzers.util import fmt_time, merge_intervals
 from fla.ml.base import AnomalyModel
-from fla.ml.features import FEATURE_VERSION, window_features
+from fla.ml.features import FEATURE_VERSION, feature_names, window_features
 from fla.models import Finding, FlightLog, Severity
 
 log = logging.getLogger(__name__)
@@ -60,15 +61,42 @@ def default_model_path(model_type: str = "iforest") -> Path:
     return model_dir() / f"{model_type}_v{FEATURE_VERSION}.joblib"
 
 
-def packaged_model_path(model_type: str = "iforest") -> Path | None:
-    """Pakette gelen, gerçek uçuşlarla eğitilmiş model (``scripts/build_default_model.py``); yoksa None.
+@dataclass
+class PackagedData:
+    X: np.ndarray
+    names: list[str]
+    note: str
+    digest: str
 
-    ``FLA_PACKAGED_MODEL=0`` ile devre dışı bırakılabilir (o zaman sentetik model eğitilir).
+
+def packaged_data_path() -> Path:
+    return (
+        Path(__file__).resolve().parent.parent / "data" / "models" / f"normal_windows_v{FEATURE_VERSION}.npz"
+    )
+
+
+def packaged_training_data() -> PackagedData | None:
+    """Pakette gelen normal uçuş pencereleri (gerçek PX4 + sentetik; ``scripts/build_default_model.py``).
+
+    Model nesnesi değil özellik matrisi dağıtılır: pickle'lanmış sklearn modelleri farklı sklearn/numpy
+    sürümlerinde yüklenemeyebilir, özellik matrisi ise her sürümde aynı modeli eğitir.
+    ``FLA_PACKAGED_MODEL=0`` ile devre dışı bırakılır (o zaman sentetik uçuşlarla eğitilir).
     """
     if os.environ.get("FLA_PACKAGED_MODEL", "1") == "0":
         return None
-    p = Path(__file__).resolve().parent.parent / "data" / "models" / f"{model_type}_v{FEATURE_VERSION}.joblib"
-    return p if p.is_file() else None
+    p = packaged_data_path()
+    if not p.is_file():
+        return None
+    try:
+        with np.load(p, allow_pickle=False) as z:
+            names = [str(n) for n in z["names"]]
+            if names != feature_names():
+                log.warning("Paket eğitim verisinin öznitelikleri güncel değil, kullanılmıyor: %s", p)
+                return None
+            return PackagedData(np.asarray(z["X"], dtype=float), names, str(z["note"]), str(z["digest"]))
+    except Exception as exc:
+        log.warning("Paket eğitim verisi okunamadı (%s): %s", p, exc)
+        return None
 
 
 def train(
@@ -106,8 +134,8 @@ def get_model(model_type: str = "iforest", path: str | Path | None = None) -> An
     """Model yükler.
 
     Sıra: ``path`` verilmişse o dosya; yoksa kullanıcının ``fla ml train`` ile eğittiği varsayılan konumdaki
-    model; o da yoksa pakette gelen gerçek uçuş modeli; o da yoksa sentetik normal uçuşlarla eğitilip
-    kaydedilen model.
+    model; o da yoksa paketteki normal uçuş verisiyle (gerçek PX4 + sentetik) eğitilip kaydedilen model; o da
+    yoksa sentetik normal uçuşlarla eğitilip kaydedilen model.
     """
     p = Path(path) if path else default_model_path(model_type)
     key = str(p)
@@ -123,15 +151,24 @@ def get_model(model_type: str = "iforest", path: str | Path | None = None) -> An
         if model is not None and not path and sv is not None and sv != SYNTH_VERSION:
             log.info("Varsayılan model eski simülatör sürümüyle (%s) eğitilmiş, yeniden eğitiliyor", sv)
             model = None
-        if model is not None and not path and sv is not None and packaged_model_path(model_type):
-            model = None  # önceden eğitilmiş sentetik model: pakette gerçek veri modeli varsa o tercih edilir
+        pk = packaged_training_data() if model is not None and not path else None
+        if pk is not None and model is not None:
+            pdig = getattr(model, "packaged_digest", None)
+            if sv is not None or (pdig is not None and pdig != pk.digest):
+                model = (
+                    None  # sentetik ya da eski paket verisiyle eğitilmiş: güncel paket verisiyle yeniden eğit
+                )
     if model is None and not path:
-        pp = packaged_model_path(model_type)
-        if pp is not None:
+        pk = packaged_training_data()
+        if pk is not None:
+            log.info("Varsayılan %s modeli paketteki normal uçuş verisiyle eğitiliyor", model_type)
+            model = make_model(model_type).fit(pk.X, pk.names)
+            model.training_note = pk.note
+            model.packaged_digest = pk.digest
             try:
-                model = AnomalyModel.load(pp)
-            except Exception as exc:
-                log.warning("Paket modeli yüklenemedi (%s): %s — sentetik model eğitilecek", pp, exc)
+                model.save(p)
+            except OSError as exc:
+                log.warning("Model kaydedilemedi: %s", exc)
     if model is None:
         if path:
             raise FileNotFoundError(f"Model dosyası bulunamadı: {p}")

@@ -74,6 +74,7 @@ $ fla analyze 03_high_vibration.bin
 | `fla params LOG [--grep ATC] [--changes]` | Parametreler ve uçuşta değişenler |
 | `fla compare ONCE.bin SONRA.bin` | Öncesi/sonrası karşılaştırma |
 | `fla swarm iha1.bin iha2.bin ... --min-sep 3` | Sürü analizi + filo raporu |
+| `fla tlog UCUS.tlog [--commands]` | Telemetri bağlantısı güvenlik denetimi: MAVLink imzalama, MAVLink1, komut kaynakları, bilinmeyen GCS |
 | `fla ask LOG "Neden irtifa tutmadı?"` | Yerel LLM'e soru (Ollama) |
 | `fla ml train NORMAL_LOGLAR/` · `fla ml evaluate` | Kendi normal uçuşlarınızla model eğitimi; kural/ML/hibrit karşılaştırması |
 | `fla demo [--px4] [--swarm]` · `fla scenarios` | Örnek log üretimi, senaryo listesi |
@@ -91,7 +92,7 @@ Tüm seçenekler: `fla KOMUT --help`. Ayrıntılar: [docs/kullanim.md](docs/kull
 | ArduPilot DataFlash `.bin` | ✅ | Hızlı numpy okuyucu (pymavlink'ten ~15–20× hızlı), bozuk/yarım dosyada yeniden senkron |
 | ArduPilot metin `.log` | ✅ | pymavlink ile |
 | PX4 ULog `.ulg` | ✅ | pyulog ile; farklı PX4 sürümlerindeki konu/alan adları |
-| Telemetri `.tlog` | ❌ | Bilgilendirici hata mesajı verir (SD karttaki `.bin` kullanılmalı) |
+| Telemetri `.tlog` | 🛡️ | Uçuş analizi yok (SD karttaki `.bin`/`.ulg` kullanılmalı); `fla tlog` ile bağlantı güvenliği denetimi |
 
 ## Analizler
 
@@ -126,7 +127,7 @@ Eşikler ve varsayılan ML modeli herkese açık gerçek loglarla ayarlandı ve 
 | ML, gerçek normal uçuşlarla eğitilmiş (autoencoder) | AUC 0.91–0.93 |
 | ML, yalnızca sentetik verilerle eğitilmiş (eski varsayılan) | AUC 0.50, normal uçuşta alarm %100 |
 
-Bu yüzden pakette gelen varsayılan ML modeli artık gerçek normal PX4 uçuşları ve sentetik uçuşların karışımıyla eğitilir (`scripts/build_default_model.py`). Kendi aracınızın normal uçuşlarıyla `fla ml train` kullanmak sonucu daha da iyileştirir.
+Bu yüzden varsayılan ML modeli artık gerçek normal PX4 uçuşları ve sentetik uçuşların karışımıyla eğitilir. Pakette bu uçuşların pencere öznitelikleri gelir (`src/fla/data/models/normal_windows_v2.npz`, `scripts/build_default_model.py`); model ilk kullanımda bir saniyede eğitilip önbelleğe alınır. Kendi aracınızın normal uçuşlarıyla `fla ml train` kullanmak sonucu daha da iyileştirir.
 
 Doğrulama, gerçek loglarda çıkan yanlış alarmları da giderdi:
 - araç tipine göre modül seçimi (rover'da tutum, uçakta motor kontrolü yapılmaz);

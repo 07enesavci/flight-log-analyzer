@@ -344,3 +344,28 @@ def test_px4_return_switch_is_pilot_mode_change() -> None:
     assert "SEC_MODE_NO_RC" not in _codes(_run("mode_changes", log))
     log.params = {"RC_MAP_FLTMODE": 5.0}  # anahtar eşlenmemişse dış komut sayılır
     assert "SEC_MODE_NO_RC" in _codes(_run("mode_changes", log))
+
+
+def test_link_security_params() -> None:
+    log = _base_log()
+    log.params = {"SERIAL0_PROTOCOL": 1.0, "SERIAL1_PROTOCOL": 2.0, "SERIAL2_PROTOCOL": 1.0}
+    fs = _run("link_security", log)
+    assert _codes(fs) == {"SEC_MAVLINK1_LINK"} and "SERIAL2_PROTOCOL" in fs[0].description
+    assert "SERIAL0" not in fs[0].description  # USB konsolu sayılmaz
+    log.params = {"SERIAL1_PROTOCOL": 2.0}
+    assert _run("link_security", log) == []
+    log.autopilot = "px4"
+    log.params = {"MAV_SIGN_CFG": 0.0, "MAV_PROTO_VER": 1.0}
+    assert _codes(_run("link_security", log)) == {"SEC_SIGNING_OFF", "SEC_MAVLINK1_LINK"}
+    log.params = {"MAV_SIGN_CFG": 1.0, "MAV_PROTO_VER": 0.0}
+    assert _run("link_security", log) == []
+
+
+def test_link_security_old_firmware_hint() -> None:
+    log = _base_log()
+    log.params = {"SERIAL1_PROTOCOL": 1.0}
+    log.firmware_version = "ArduCopter V3.2.1 (36b405fb)"
+    f = _run("link_security", log)[0]
+    assert f.metrics["firmware_without_mavlink2"] and "güncelleyin" in f.recommendation
+    log.firmware_version = "ArduCopter V4.5.7"
+    assert not _run("link_security", log)[0].metrics["firmware_without_mavlink2"]

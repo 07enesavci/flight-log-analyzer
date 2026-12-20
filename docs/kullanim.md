@@ -69,6 +69,17 @@ Loglar GPS zamanıyla senkronize edilir. GPS yoksa ilk arm anına göre yaklaş�
 {"offsets": {"iha1": [0, -10], "iha2": [0, 0], "iha3": [0, 10]}}
 ```
 
+## Telemetri bağlantısı denetimi (.tlog)
+
+```bash
+fla tlog ucus.tlog              # imzalama, MAVLink1, komut kaynakları, bilinmeyen GCS
+fla tlog ucus.tlog --commands   # araca gönderilen tüm komutlar (zaman, kaynak, imza)
+fla tlog ucus.tlog --json       # makine okunur çıktı
+```
+
+`.tlog` dosyaları Mission Planner'da `Belgeler/Mission Planner/logs`, QGroundControl'de
+`Belgeler/QGroundControl/Telemetry` klasöründedir.
+
 ## ML
 
 ```bash
@@ -79,8 +90,8 @@ fla ml evaluate --seeds 3 -o degerlendirme.json   # kural / ML / hibrit karşıl
 
 Model tipleri: `iforest` (varsayılan, hızlı), `ocsvm`, `autoencoder`, `lstm` (PyTorch kuruluysa).
 
-Model seçim sırası: `--model-path` ile verilen dosya → `fla ml train` ile eğittiğiniz model → pakette gelen
-hazır model (`iforest`, `autoencoder`) → (hiçbiri yoksa) sentetik uçuşlarla eğitilen model.
+Model seçim sırası: `--model-path` ile verilen dosya → `fla ml train` ile eğittiğiniz model → paketteki normal
+uçuş verisiyle (gerçek PX4 + sentetik) eğitilen hazır model → (veri yoksa) sentetik uçuşlarla eğitilen model.
 
 ### Gerçek loglarla doğrulama
 
@@ -89,7 +100,7 @@ PX4 Flight Review'daki herkese açık, etiketli loglarla kural motorunu ve ML'i 
 ```bash
 python scripts/fetch_px4_logs.py --out real_logs/px4          # 60 log (~530 MB): normal / titreşim / sensör / çarpma
 python scripts/real_log_benchmark.py real_logs/px4            # sağlık skoru ve ML için AUC, yanlış alarm oranı
-python scripts/build_default_model.py real_logs/px4           # pakette gelen hazır modeli yeniden üret
+python scripts/build_default_model.py real_logs/px4           # paketteki hazır model verisini yeniden üret
 ```
 
 Loglar onları yükleyen kişilere aittir. Yerel doğrulama için kullanın, depoya eklemeyin

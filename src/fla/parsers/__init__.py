@@ -33,7 +33,8 @@ def detect_format(path: str | Path) -> str:
     if head[:1] == b"\xfe" or head[8:9] in (b"\xfe", b"\xfd"):
         raise UnsupportedFormatError(
             f"{p.name}: Bu bir telemetri (.tlog) dosyası gibi görünüyor. "
-            "Lütfen aracın SD kartındaki DataFlash (.bin) veya ULog (.ulg) dosyasını kullanın."
+            "Uçuş analizi için aracın SD kartındaki DataFlash (.bin) veya ULog (.ulg) dosyasını kullanın. "
+            "Telemetri bağlantısının güvenlik denetimi için: fla tlog dosya.tlog"
         )
     raise UnsupportedFormatError(
         f"{p.name}: Tanınmayan log formatı. Desteklenen: ArduPilot .bin/.log, PX4 .ulg"

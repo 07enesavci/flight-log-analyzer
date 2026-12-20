@@ -41,6 +41,7 @@ class AnomalyModel:
         # sentetik veriyle eğitilen varsayılan model için simülatör sürümü (None: gerçek loglarla eğitildi)
         self.synth_version: int | None = None
         self.training_note: str = ""  # eğitim verisinin kısa açıklaması (raporda gösterilir)
+        self.packaged_digest: str | None = None  # paket verisiyle eğitildiyse o verinin özeti
 
     # ---------------------------------------------------------------- ön işleme
     def _prep_fit(self, X: np.ndarray) -> np.ndarray:

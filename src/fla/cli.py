@@ -553,6 +553,64 @@ def compare(
         console.print(pt)
 
 
+@app.command()
+def tlog(
+    path: Path = typer.Argument(..., exists=True, dir_okay=False, help="Telemetri logu (.tlog)."),
+    json_out: bool = typer.Option(False, "--json", help="Sonucu JSON olarak yaz."),
+    show_commands: bool = typer.Option(False, "--commands", "-c", help="Tüm komutları listele."),
+) -> None:
+    """Telemetri logu (.tlog) güvenlik denetimi: MAVLink imzalama, MAVLink1, komut kaynakları."""
+    from fla.security.tlog_audit import audit_tlog
+
+    a = audit_tlog(path)
+    if json_out:
+        sys.stdout.buffer.write(json.dumps(a.to_dict(), ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
+        return
+    veh = ", ".join(f"{k} ({v})" for k, v in sorted(a.vehicles.items())) or "-"
+    console.print(
+        Panel(
+            f"Süre {_fmt_t(a.duration_s)} · {a.packets} paket · MAVLink2 %{100 * a.mavlink2 / max(a.packets, 1):.0f} · "
+            f"imzalı %{100 * a.signed_fraction:.0f}\nAraçlar: {veh} · GCS: {', '.join(map(str, sorted(a.gcs))) or '-'}",
+            title=f"Telemetri denetimi: {escape(path.name)}",
+            expand=False,
+        )
+    )
+    st = Table(title="Paket kaynakları (sysid/compid)", header_style="bold")
+    for col in ("Kaynak", "Paket", "İmzalı", "MAVLink1", "En sık mesajlar"):
+        st.add_column(col)
+    for k, v in list(a.sources.items())[:12]:
+        st.add_row(
+            k,
+            str(v["packets"]),
+            str(v["signed"]),
+            str(v["mavlink1"]),
+            escape(", ".join(list(v["types"])[:4])),
+        )
+    console.print(st)
+    if show_commands and a.commands:
+        ct = Table(title="Komutlar", header_style="bold")
+        for col in ("Zaman", "Kaynak", "Hedef", "Komut", "İmzalı"):
+            ct.add_column(col)
+        for x in a.commands[:200]:
+            ct.add_row(
+                _fmt_t(x["t"]),
+                x["source"],
+                str(x["target"]),
+                escape(x["what"]),
+                "evet" if x["signed"] else "hayır",
+            )
+        console.print(ct)
+    if not a.findings:
+        console.print("[green]Bağlantı güvenliği sorunu bulunmadı.[/]")
+    for f in a.findings:
+        color = {"critical": "red", "warning": "yellow"}.get(f.severity.value, "cyan")
+        console.print(
+            f"[{color}]● {escape(f.title)}[/] [dim]({f.code})[/]\n  {escape(f.description)}\n  [dim]→ {escape(f.recommendation)}[/]"
+        )
+    if any(f.severity.value == "critical" for f in a.findings):
+        raise typer.Exit(2)
+
+
 # ---------------------------------------------------------------------- LLM
 @app.command()
 def ask(

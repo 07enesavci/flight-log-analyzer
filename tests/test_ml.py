@@ -186,24 +186,39 @@ def test_lstm_sequences_and_missing_torch(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_packaged_real_model_is_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Pakette gerçek uçuşlarla eğitilmiş model varsa sentetik eğitim yapılmaz; kullanıcı modeli önceliklidir."""
+    """Paketteki normal uçuş verisiyle model eğitilir (sentetik eğitim yok); kullanıcı modeli önceliklidir."""
     import fla.ml.detect as det
 
-    for mt in ("iforest", "autoencoder"):
-        assert det.packaged_model_path(mt) is not None, f"{mt} paket modeli eksik (scripts/build_default_model.py)"
+    pk = det.packaged_training_data()
+    assert pk is not None, "paket eğitim verisi eksik (scripts/build_default_model.py)"
+    assert pk.X.shape[1] == len(pk.names) and len(pk.X) > 1000 and "gerçek" in pk.note
     monkeypatch.setenv("FLA_MODEL_DIR", str(tmp_path / "m"))
     monkeypatch.setattr(det, "_MODEL_CACHE", {})
-    monkeypatch.setattr(det, "synthetic_normal_flights", lambda *a, **k: pytest.fail("sentetik eğitim yapılmamalı"))
+    monkeypatch.setattr(
+        det, "synthetic_normal_flights", lambda *a, **k: pytest.fail("sentetik eğitim yapılmamalı")
+    )
+    for mt in ("iforest", "autoencoder"):
+        m = get_model(mt)
+        assert m.synth_version is None and m.packaged_digest == pk.digest and "gerçek" in m.training_note
+        assert det.default_model_path(mt).exists()  # önbelleğe kaydedildi
+    det._MODEL_CACHE.clear()
+    assert get_model("iforest").packaged_digest == pk.digest  # diskten yüklenir
+
+    rng = np.random.default_rng(0)
+    other = det.make_model("iforest").fit(rng.normal(size=(200, len(pk.names))), pk.names)
+    # varsayılan konumda eski sentetik model → paket verisiyle yeniden eğitilir
+    other.synth_version = det.SYNTH_VERSION
+    other.save(det.default_model_path("iforest"))
+    det._MODEL_CACHE.clear()
+    assert get_model("iforest").packaged_digest == pk.digest
+    # paket verisi değişmişse (eski özet) yeniden eğitilir
+    other.synth_version, other.packaged_digest = None, "eski"
+    other.save(det.default_model_path("iforest"))
+    det._MODEL_CACHE.clear()
+    assert get_model("iforest").packaged_digest == pk.digest
+    # kullanıcının kendi eğittiği model (synth_version=None, paket özeti yok) korunur
+    other.packaged_digest = None
+    other.save(det.default_model_path("iforest"))
+    det._MODEL_CACHE.clear()
     m = get_model("iforest")
-    assert m.synth_version is None and "gerçek" in m.training_note
-    # varsayılan konumda kalmış eski sentetik model → paket modeli tercih edilir
-    stale = det.make_model("iforest").fit(np.random.default_rng(0).normal(size=(200, len(m.names))), m.names)
-    stale.synth_version = det.SYNTH_VERSION
-    stale.save(det.default_model_path("iforest"))
-    det._MODEL_CACHE.clear()
-    assert "gerçek" in get_model("iforest").training_note
-    # kullanıcının kendi eğittiği model (synth_version=None) paket modelinden önce gelir
-    stale.synth_version = None
-    stale.save(det.default_model_path("iforest"))
-    det._MODEL_CACHE.clear()
-    assert get_model("iforest").training_note == ""
+    assert m.packaged_digest is None and m.training_note == ""

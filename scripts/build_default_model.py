@@ -1,8 +1,10 @@
-"""Pakette dağıtılan varsayılan ML modellerini üretir.
+"""Pakette dağıtılan varsayılan ML eğitim verisini üretir.
 
 Eğitim verisi: gerçek sağlıklı PX4 uçuşları (``fetch_px4_logs.py`` ile indirilen ``normal_*.ulg`` dosyaları)
-ve ArduPilot benzeri sentetik normal uçuşlar. Modeller ``src/fla/data/models/<tip>_v<öznitelik sürümü>.joblib``
-olarak yazılır ve kullanıcı kendi modelini eğitmediyse ``fla analyze --ml`` bunları kullanır.
+ve ArduPilot benzeri sentetik normal uçuşlar. Pencere öznitelikleri
+``src/fla/data/models/normal_windows_v<öznitelik sürümü>.npz`` dosyasına yazılır. Kullanıcı kendi modelini
+eğitmediyse ``fla analyze --ml`` ilk kullanımda bu veriyle modeli eğitip önbelleğe alır. Model nesnesi değil
+veri dağıtılır, çünkü pickle'lanmış sklearn modelleri farklı sklearn sürümlerinde yüklenemeyebilir.
 
 Örnek::
 
@@ -23,16 +25,17 @@ OUT_DIR = Path(__file__).resolve().parents[1] / "src" / "fla" / "data" / "models
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("folder", type=Path, help="normal_*.ulg / normal_*.bin dosyalarının klasörü")
-    ap.add_argument("--models", default="iforest,autoencoder")
     ap.add_argument("--synthetic", type=int, default=16, help="eklenecek sentetik normal uçuş sayısı")
     ap.add_argument("--out", type=Path, default=OUT_DIR)
     a = ap.parse_args(argv)
     warnings.filterwarnings("ignore")
 
-    import joblib
+    import hashlib
 
-    from fla.ml.detect import synthetic_normal_flights, train
-    from fla.ml.features import FEATURE_VERSION
+    import numpy as np
+
+    from fla.ml.detect import synthetic_normal_flights
+    from fla.ml.features import FEATURE_VERSION, window_features
     from fla.parsers import load_log
 
     files = sorted(
@@ -43,17 +46,16 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     real = [load_log(p) for p in files]
     synth = synthetic_normal_flights(a.synthetic) if a.synthetic else []
+    feats = [w for w in (window_features(f) for f in real + synth) if not w.empty]
+    X = np.vstack([w.X for w in feats]).astype(np.float32)
     note = (
         f"{len(real)} gerçek PX4 uçuşu (PX4 Flight Review, 'good/great' puanlı) + {len(synth)} sentetik uçuş"
     )
+    digest = hashlib.sha1(X.tobytes()).hexdigest()[:16]
     a.out.mkdir(parents=True, exist_ok=True)
-    for mt in [m.strip() for m in a.models.split(",") if m.strip()]:
-        model = train(real + synth, mt)
-        model.synth_version = None  # kullanıcı/paket modeli: simülatör sürümü değişince yeniden eğitilmez
-        model.training_note = note
-        p = a.out / f"{mt}_v{FEATURE_VERSION}.joblib"
-        joblib.dump(model, p, compress=3)
-        print(f"{p}  ({p.stat().st_size / 1024:.0f} KB, {model.n_train_} pencere) — {note}")
+    p = a.out / f"normal_windows_v{FEATURE_VERSION}.npz"
+    np.savez_compressed(p, X=X, names=np.array(feats[0].names), note=np.array(note), digest=np.array(digest))
+    print(f"{p}  ({p.stat().st_size / 1024:.0f} KB, {len(X)} pencere × {X.shape[1]} öznitelik) — {note}")
     return 0
 
 

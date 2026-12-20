@@ -8,10 +8,15 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [Se
 - **Gerçek log doğrulaması:** `scripts/fetch_px4_logs.py` (PX4 Flight Review'dan etiketli log seçimi ve
   kaldığı yerden devam eden indirme), `scripts/real_log_benchmark.py` (sağlık skoru ve ML için AUC, yanlış alarm
   oranı; ML için çapraz doğrulama), `scripts/build_default_model.py`.
-- **Hazır ML modeli:** pakette gerçek normal PX4 uçuşları ve sentetik uçuşlarla eğitilmiş `iforest` ve
-  `autoencoder` modelleri. Sentetik model gerçek loglarda işe yaramıyordu (AUC 0.50); yenisi AUC 0.90.
-  Raporda modelin eğitim verisi gösterilir.
+- **Hazır ML modeli:** varsayılan model gerçek normal PX4 uçuşları ve sentetik uçuşlarla eğitilir. Pakette
+  model dosyası değil pencere öznitelikleri gelir (`normal_windows_v2.npz`): her sklearn sürümünde çalışır, ilk
+  kullanımda ~1 sn'de eğitilip önbelleğe alınır. Sentetik model gerçek loglarda işe yaramıyordu (AUC 0.50);
+  yenisi AUC 0.90. Raporda modelin eğitim verisi gösterilir.
 - Modüller araç tipini bildirir; uçak ve rover loglarında multikopter kontrolleri çalışmaz.
+- **`fla tlog`:** telemetri logu (.tlog) güvenlik denetimi. MAVLink imzalama (imzasız / karışık akış), MAVLink1,
+  bilinmeyen kaynaktan komut, birden fazla GCS, kritik komutlar ve telemetri üzerinden parametre değişiklikleri.
+- **`link_security` modülü:** uçuş logu parametrelerinden imzalama ve MAVLink sürümü yapılandırması
+  (PX4 `MAV_SIGN_CFG`, `MAV_PROTO_VER`; ArduPilot `SERIALn_PROTOCOL`).
 
 ### Düzeltildi (gerçek loglarda bulunan yanlış alarmlar)
 - Yinelenen zaman damgaları sahte "ani tutum sıçraması" üretiyordu. Açı farkı artık ±180° sarmalı hesaplanıyor;

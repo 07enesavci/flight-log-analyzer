@@ -155,9 +155,35 @@ Bu bölüm sağlık skorunu etkilemez. Ayrı bir **risk seviyesi** üretir: Dü�
 
 | Kod | Seviye | Kural |
 |---|---|---|
-| `SEC_MODE_NO_RC` | Uyarı | Mod değişti ama kumandanın mod kanalı (`FLTMODE_CH` / `RC_MAP_FLTMODE`) değişmedi: GCS veya harici komut |
+| `SEC_MODE_NO_RC` | Uyarı | Mod değişti ama kumandanın mod anahtarları değişmedi: GCS veya harici komut. ArduPilot'ta `FLTMODE_CH`; PX4'te `RC_MAP_FLTMODE` ve tüm `RC_MAP_*_SW` (RTL, loiter, offboard ...) kanallarına bakılır |
 | `SEC_MODE_REASON_MISMATCH` | Uyarı | Kayıtlı mod değişikliği nedeni "RC" ama RC verisi değişmemiş |
 | `SEC_RETURN_NO_FAILSAFE` | Bilgi | Failsafe olmadan RTL/LAND'e geçiş |
+
+### Bağlantı yapılandırması (`link_security`)
+
+| Kod | Seviye | Kural |
+|---|---|---|
+| `SEC_SIGNING_OFF` | Bilgi | PX4 `MAV_SIGN_CFG=0`: araç imzasız MAVLink komutlarını kabul eder |
+| `SEC_MAVLINK1_LINK` | Bilgi | ArduPilot `SERIALn_PROTOCOL=1` (USB hariç) veya PX4 `MAV_PROTO_VER=1`: MAVLink1 imzalanamaz. Eski donanım yazılımında (Copter < 3.5 ...) güncelleme önerilir |
+
+### Telemetri logu denetimi (`fla tlog`)
+
+Yer istasyonunun `.tlog` kaydı, uçuş logunda görünmeyen bağlantı bilgisini içerir: her paketin MAVLink sürümü,
+MAVLink2 paketinin imzalı olup olmadığı ve komutu gönderen sistem/bileşen kimliği (sysid/compid). İmzanın
+kriptografik doğruluğu kontrol edilmez (anahtar gerekir).
+
+| Kod | Seviye | Kural |
+|---|---|---|
+| `SEC_TLOG_UNSIGNED` | Uyarı | MAVLink2 paketlerinin hiçbiri imzalı değil |
+| `SEC_TLOG_MIXED_SIGNING` | Uyarı / Kritik | İmzalı akışta imzasız paket var; imzasız **komut** varsa kritik (imzalama zorunlu değil, enjeksiyon mümkün) |
+| `SEC_TLOG_UNKNOWN_SOURCE` | Kritik | GCS heartbeat'i göndermeyen ve araç olmayan bir kaynaktan komut (mod, görev, parametre, arm ...) |
+| `SEC_TLOG_MULTIPLE_GCS` | Uyarı | Birden fazla GCS sistem kimliği komut gönderdi |
+| `SEC_TLOG_CRITICAL_CMD` | Uyarı | Uçuşu sonlandırma, yeniden başlatma veya imza anahtarı komutu |
+| `SEC_TLOG_MAVLINK1` | Bilgi | Paketlerin %1'inden fazlası MAVLink1 |
+| `SEC_TLOG_PARAM_SET` | Bilgi | Telemetri üzerinden yapılan parametre değişiklikleri |
+
+Yalnızca veri isteyen komutlar (`REQUEST_MESSAGE`, `SET_MESSAGE_INTERVAL` ...) komut sayılmaz. Kritik bulgu
+varsa `fla tlog` 2 çıkış koduyla biter.
 
 ---
 
@@ -169,7 +195,7 @@ Araca veya konuma göre seviyesi değişen kanallar (gaz, akım, alan şiddeti, 
 
 Titreşim kanalları otopilotun uyarı eşiğine bölünerek birimsizleştirilir (PX4 ve ArduPilot ölçekleri farklıdır).
 
-**Hazır model:** pakette 30 gerçek, sağlıklı PX4 uçuşu (PX4 Flight Review) ve 16 sentetik uçuşla eğitilmiş `iforest` ve `autoencoder` modelleri gelir. 60 etiketli gerçek logda çapraz doğrulamayla ölçülen AUC 0.90–0.93'tür. Yalnızca sentetik veriyle eğitilen model gerçek loglarda ayrım yapamıyordu (AUC 0.50). Kendi aracınızın normal uçuşlarıyla `fla ml train` en iyi sonucu verir.
+**Hazır model:** pakette 30 gerçek, sağlıklı PX4 uçuşu (PX4 Flight Review) ve 16 sentetik uçuşun pencere öznitelikleri gelir. İlk `--ml` çalıştırmasında model (`iforest`, `autoencoder` ...) bu veriyle eğitilip önbelleğe alınır. Model dosyası yerine veri dağıtıldığı için her sklearn sürümünde çalışır. 60 etiketli gerçek logda çapraz doğrulamayla ölçülen AUC 0.90–0.93'tür. Yalnızca sentetik veriyle eğitilen model gerçek loglarda ayrım yapamıyordu (AUC 0.50). Kendi aracınızın normal uçuşlarıyla `fla ml train` en iyi sonucu verir.
 
 Skor 0–1 arasıdır: 0.5 = eğitimdeki normal uçuşların en uç %1'i. Eşik 0.6 (`ml.score_threshold`). Eğitim aralığının çok dışına çıkan değerler her modelde yüksek skor alır (aralık koruması). `ML_ANOMALY` bulgusu en çok sapan 3 sinyali listeler ve skoru etkilemez.
 
