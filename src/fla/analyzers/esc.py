@@ -35,7 +35,8 @@ class EscAnalyzer(BaseAnalyzer):
         out: list[Finding] = []
         groups = {int(k): g for k, g in esc.groupby("inst", sort=True)}
         out += self._temperature(groups, log, cfg, c)
-        out += self._rpm_imbalance(esc, log, cfg, c)
+        if log.vehicle_type in ("copter", "unknown"):  # hover karşılaştırması multikopter için
+            out += self._rpm_imbalance(esc, log, cfg, c)
         out += self._rpm_dropout(groups, log, cfg, c)
         out += self._errors(esc[air], c)
         return out

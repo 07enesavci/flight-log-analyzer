@@ -20,11 +20,27 @@ from fla.analyzers.util import (
 from fla.models import Finding, FlightLog, Severity
 
 
+def _angle_rate(att: Any, dt: np.ndarray, min_dt: float = 0.02) -> np.ndarray:
+    """Roll/pitch açısal değişim hızı (°/s), ardışık örnekler arası.
+
+    Açı farkı ±180° sarmasına göre alınır (−180 → 179 = 1°). Zaman farkı en az ``min_dt`` kabul edilir:
+    gerçek loglarda ~1 ms arayla yinelenen kayıtlar küçük açı farklarını dev hızlara çevirmesin.
+    """
+    out = []
+    for ax in ("roll", "pitch"):
+        d = np.diff(att[ax].to_numpy(dtype=float))
+        d = np.abs((d + 180.0) % 360.0 - 180.0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            out.append(np.where(dt > 0, d / np.maximum(dt, min_dt), 0.0))
+    return np.asarray(np.nanmax(np.vstack(out), axis=0))
+
+
 class AttitudeAnalyzer(BaseAnalyzer):
     name = "attitude"
     title_tr = "Tutum / PID"
     required = ["attitude"]
     order = 60
+    vehicles = frozenset({"copter", "plane"})  # rover tutumu yalnızca arazi eğimi
 
     def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:
         c = self.section(cfg, "attitude")
@@ -135,18 +151,17 @@ class AttitudeAnalyzer(BaseAnalyzer):
         t = att.index.to_numpy(dtype=float)
         dt = np.diff(t)
         if len(dt) > 2:
-            rates = []
-            for ax in ("roll", "pitch"):
-                d = np.abs(np.diff(att[ax].to_numpy(dtype=float)))
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    rates.append(np.where(dt > 0, d / dt, 0.0))
-            rate = np.nanmax(np.vstack(rates), axis=0)
-            angle_max = (
-                (log.params.get("ANGLE_MAX", 3000.0) / 100.0)
-                if not px4
-                else log.params.get("MPC_TILTMAX_AIR", 45.0)
-            )
-            limit = max(60.0, 2.0 * float(angle_max))
+            rate = _angle_rate(att, dt)
+            if log.vehicle_type == "plane":
+                # sabit kanat: normal yatış LIM_ROLL_CD (ör. 45-65°); manevra payıyla 90° üstü olağan dışı
+                limit = max(90.0, 1.5 * float(log.params.get("LIM_ROLL_CD", 4500.0)) / 100.0)
+            else:
+                angle_max = (
+                    (log.params.get("ANGLE_MAX", 3000.0) / 100.0)
+                    if not px4
+                    else log.params.get("MPC_TILTMAX_AIR", 45.0)
+                )
+                limit = max(60.0, 2.0 * float(angle_max))
             tilt = np.maximum(np.abs(att["roll"].to_numpy()), np.abs(att["pitch"].to_numpy()))
             jump = rate > float(c.get("jump_deg_per_s", 400.0))
             over = tilt[1:] > limit
@@ -180,14 +195,11 @@ class AttitudeAnalyzer(BaseAnalyzer):
         if len(t) < 3:
             return None
         dt = np.diff(t)
-        d = np.maximum(
-            np.abs(np.diff(att["roll"].to_numpy(dtype=float))),
-            np.abs(np.diff(att["pitch"].to_numpy(dtype=float))),
-        )
-        with np.errstate(divide="ignore", invalid="ignore"):
-            rate = np.where(dt > 0, d / dt, 0.0)
+        rate = _angle_rate(att, dt)
         tilt = np.maximum(np.abs(att["roll"].to_numpy()), np.abs(att["pitch"].to_numpy()))[1:]
-        bad = (rate > float(c.get("jump_deg_per_s", 400.0))) | (tilt > 60.0)
+        bad = (rate > float(c.get("jump_deg_per_s", 400.0))) | (
+            tilt > (90.0 if log.vehicle_type == "plane" else 60.0)
+        )
         return float(t[1:][np.argmax(bad)]) if bad.any() else None
 
     def _oscillation(self, log: FlightLog, att: Any, cfg: dict[str, Any], c: dict[str, Any]) -> Any:

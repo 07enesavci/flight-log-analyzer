@@ -34,6 +34,7 @@ class MotorAnalyzer(BaseAnalyzer):
     title_tr = "Motor dengesi"
     required = ["motors"]
     order = 30
+    vehicles = frozenset({"copter"})  # hover, motor karışımı: multikopter
 
     def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:
         c = self.section(cfg, "motors")

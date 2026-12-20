@@ -22,11 +22,16 @@ class BaseAnalyzer(ABC):
     required: ClassVar[list[str]] = []
     category: ClassVar[str] = "health"  # "health" | "security"
     order: ClassVar[int] = 100
+    # Modülün anlamlı olduğu araç tipleri (None: hepsi). "unknown" tipli loglarda her modül çalışır.
+    vehicles: ClassVar[frozenset[str] | None] = None
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         if cls.name and not getattr(cls, "__abstractmethods__", None):
             REGISTRY[cls.name] = cls
+
+    def vehicle_ok(self, log: FlightLog) -> bool:
+        return self.vehicles is None or log.vehicle_type in self.vehicles or log.vehicle_type == "unknown"
 
     def can_run(self, log: FlightLog) -> bool:
         return all(log.table(r) is not None for r in self.required)

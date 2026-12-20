@@ -47,6 +47,9 @@ def analyze_flight(
     for i, a in enumerate(analyzers):
         if progress:
             progress(a.title_tr or a.name, i / max(1, len(analyzers)))
+        if not a.vehicle_ok(flight):
+            skipped[a.name] = f"bu araç tipi için geçerli değil ({flight.vehicle_type})"
+            continue
         if not a.can_run(flight):
             missing = a.missing(flight)
             skipped[a.name] = ("eksik veri: " + ", ".join(missing)) if missing else "uygun veri yok"
@@ -62,7 +65,16 @@ def analyze_flight(
         timings[a.name] = time.perf_counter() - t0
 
     anomaly = None
-    if ml:
+    if (
+        ml
+        and flight.vehicle_type not in ("copter", "unknown")
+        and not (cfg.get("ml", {}) or {}).get("model_path")
+    ):
+        # varsayılan model multikopter uçuşlarıyla eğitildi; uçak/rover için kendi modeliniz gerekir
+        skipped["ml"] = (
+            f"varsayılan model {flight.vehicle_type} için eğitilmedi (fla ml train ile kendi modelinizi eğitin)"
+        )
+    elif ml:
         if progress:
             progress("ML anomali tespiti", 0.95)
         t0 = time.perf_counter()

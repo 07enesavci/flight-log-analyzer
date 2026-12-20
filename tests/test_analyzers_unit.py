@@ -311,3 +311,21 @@ def test_failsafe_on_ground_is_warning() -> None:
     log.events.append({"t": 50.0, "type": "failsafe", "text": "GPS failsafe"})
     fs = next(f for f in _run("events", log) if f.code == "EVT_FAILSAFE")
     assert fs.severity is Severity.CRITICAL
+
+
+def test_vehicle_gating_plane_and_rover() -> None:
+    from fla.pipeline import analyze_flight
+
+    roll = np.clip(np.minimum(T - 40, 46 - T), 0, 1) * 68 + 2  # 1 sn'de 70°'ye yatış, 4 sn tut, geri dön
+    att = pd.DataFrame({"roll": roll, "pitch": 0.0}, index=T)
+    mot = pd.DataFrame({f"m{k}": np.where((T > 12) & (T < 88), 1500.0, 1000.0) for k in range(1, 5)}, index=T)
+    copter = analyze_flight(_base_log(attitude=att, motors=mot))
+    assert "ATT_SUDDEN_JUMP" in {f.code for f in copter.findings}  # multikopterde 70° yatış olağan dışı
+    plane = _base_log(attitude=att, motors=mot)
+    plane.vehicle_type = "plane"
+    res = analyze_flight(plane)
+    assert "ATT_SUDDEN_JUMP" not in {f.code for f in res.findings}  # uçakta 70° normal manevra
+    assert "araç tipi" in res.analyzers_skipped["motors"]
+    rover = _base_log(attitude=att)
+    rover.vehicle_type = "rover"
+    assert "attitude" in analyze_flight(rover).analyzers_skipped

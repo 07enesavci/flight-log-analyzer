@@ -129,17 +129,23 @@ class EventsAnalyzer(BaseAnalyzer):
         thr = throttle_series(log)
         alt_end = float(alt.iloc[-5:].median()) if alt is not None and len(alt) > 5 else None
         thr_end = float(thr.iloc[-5:].median()) if thr is not None and len(thr) > 5 else None
-        last_disarm = any(e.get("type") == "disarm" for e in log.events)
-        armed_ivs = log.armed_intervals()
-        # armed_intervals() eşleşmeyen arm için aralığı log sonuna kadar uzatır
-        still_armed = bool(armed_ivs) and armed_ivs[-1][1] >= log.duration_s - 1e-6
-        airborne_end = (alt_end is not None and alt_end > float(c.get("unexpected_end_alt_m", 3.0))) or (
+        arm_t = [e["t"] for e in log.events if e.get("type") == "arm"]
+        disarm_t = [e["t"] for e in log.events if e.get("type") == "disarm"]
+        # son arm'dan sonra disarm yoksa araç log sonunda hâlâ arm'lı (disarm logun son anında da olabilir)
+        still_armed = (not disarm_t) if not arm_t else not any(t >= max(arm_t) for t in disarm_t)
+        idle_thr = float(c.get("idle_throttle", 0.15))
+        airborne_end = (
+            alt_end is not None
+            and alt_end > float(c.get("unexpected_end_alt_m", 3.0))
+            # barometre kayması: gaz boştaysa motorlar dönmüyor, araç yerde
+            and (thr_end is None or thr_end > idle_thr)
+        ) or (
             alt_end is None
             and thr_end is not None
             and thr_end > float(c.get("unexpected_end_throttle", 0.25))
         )
         truncated = bool(log.meta.get("truncated"))
-        if airborne_end and (still_armed or not last_disarm):
+        if airborne_end and still_armed:
             out.append(
                 self.finding(
                     "EVT_LOG_TRUNCATED",
