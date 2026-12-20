@@ -47,3 +47,6 @@ graphify-out/
 
 # MkDocs çıktısı
 site/
+
+# gerçek doğrulama logları (üçüncü taraf verisi, depoya eklenmez)
+real_logs/

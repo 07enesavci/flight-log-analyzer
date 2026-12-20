@@ -270,7 +270,12 @@ def render_pdf(
         pdf.h2(f"ML Anomali Tespiti ({result.anomaly.get('model', '')})")
         pdf.para(
             f"{result.anomaly.get('n_windows', 0)} pencere incelendi; eşik üstü oran "
-            f"%{100 * result.anomaly.get('anomaly_fraction', 0):.1f}. ML bulguları sağlık skoruna dahil edilmez.",
+            f"%{100 * result.anomaly.get('anomaly_fraction', 0):.1f}. ML bulguları sağlık skoruna dahil edilmez."
+            + (
+                f" Modelin eğitim verisi: {result.anomaly['training']}."
+                if result.anomaly.get("training")
+                else ""
+            ),
             8.5,
         )
         for f in result.anomaly_findings:

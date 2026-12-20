@@ -127,4 +127,4 @@ $env:FLA_LLM_BACKEND="openai"; $env:FLA_LLM_URL="http://localhost:1234/v1"
 | Terminalde Türkçe karakterler bozuk (eski Windows konsolu) | Windows Terminal kullanın veya `chcp 65001` |
 | "Bu bir telemetri (.tlog) dosyası gibi görünüyor" | SD karttaki DataFlash `.bin` dosyasını kullanın (Mission Planner → DataFlash Logs) |
 | PDF'te Türkçe karakter yok | matplotlib kurulu olmalı (DejaVu yazı tipi onunla gelir) |
-| İlk `--ml` çalıştırması yavaş | Varsayılan model ilk kullanımda eğitilip kaydedilir (birkaç saniye), sonra hızlıdır |
+| `--ml` normal uçuşta da alarm veriyor | Hazır model farklı araçlarla eğitildi; kendi normal uçuşlarınızla `fla ml train` çalıştırın |

@@ -2,6 +2,31 @@
 
 Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [SemVer](https://semver.org/lang/tr/).
 
+## [Yayınlanmadı]
+
+### Eklendi
+- **Gerçek log doğrulaması:** `scripts/fetch_px4_logs.py` (PX4 Flight Review'dan etiketli log seçimi ve
+  kaldığı yerden devam eden indirme), `scripts/real_log_benchmark.py` (sağlık skoru ve ML için AUC, yanlış alarm
+  oranı; ML için çapraz doğrulama), `scripts/build_default_model.py`.
+- **Hazır ML modeli:** pakette gerçek normal PX4 uçuşları ve sentetik uçuşlarla eğitilmiş `iforest` ve
+  `autoencoder` modelleri. Sentetik model gerçek loglarda işe yaramıyordu (AUC 0.50); yenisi AUC 0.90.
+  Raporda modelin eğitim verisi gösterilir.
+- Modüller araç tipini bildirir; uçak ve rover loglarında multikopter kontrolleri çalışmaz.
+
+### Düzeltildi (gerçek loglarda bulunan yanlış alarmlar)
+- Yinelenen zaman damgaları sahte "ani tutum sıçraması" üretiyordu. Açı farkı artık ±180° sarmalı hesaplanıyor;
+  zaman farkının alt sınırı 20 ms.
+- Spektral tepe arama 1/f spektrumunda bant kenarını tepe sayıyordu; artık yalnızca yerel maksimumlara bakıyor.
+- Tutum takip hatasından aracın doğal tepki gecikmesi düşülüyor; yaw takibi yalnızca sabit hedefte ölçülüyor.
+- PX4 titreşimi kendi ölçeğinde değerlendiriliyor (uyarı 10, kritik 20 m/s²); ML özniteliği birimsizleştirildi
+  (öznitelik sürümü 2).
+- CW/CCW yaw grup eşiği %6'dan %15'e çıktı; düşük hücre voltajı 2 sn'lik kayan medyanla değerlendiriliyor.
+- Log sonu kontrolü: logun son anındaki disarm sayılıyor; gaz boştayken barometre kayması "havada" sayılmıyor.
+- PX4 v1.14+: motorları gerçekten süren `actuator_outputs` örneği seçiliyor. Mod denetimi tüm `RC_MAP_*_SW`
+  anahtarlarına bakıyor.
+- Eski ArduPilot logları (TimeMS, zaman alanı olmayan mesajlar, eski RCOU/CTUN/EKF4 alan adları) okunuyor.
+- Failsafe yerde tetiklendiyse kritik değil, uyarı.
+
 ## [0.4.0] - 2026-12-19
 
 İlk kapsamlı sürüm: plandaki Faz 0–4 ve Faz 5'in bir kısmı.

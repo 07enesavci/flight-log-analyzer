@@ -111,7 +111,30 @@ Kural / ML / hibrit karşılaştırması (`fla ml evaluate`, pencere düzeyinde,
 | ML (LSTM autoencoder, PyTorch) | 0.78 | 0.90 | 0.84 | %1.2 |
 | Hibrit (kural + IF) | 0.73 | 1.00 | 0.85 | %2.8 |
 
-> ⚠️ Bu sayılar simülatör verisindendir. Gerçek uçuşlarda başarım farklı olabilir. Kendi normal uçuşlarınızla `fla ml train` kullanmanız önerilir.
+### Gerçek uçuş loglarıyla doğrulama
+
+Eşikler ve varsayılan ML modeli herkese açık gerçek loglarla ayarlandı ve test edildi:
+
+- **PX4:** [PX4 Flight Review](https://review.px4.io) üzerinden 60 etiketli quadrotor uçuşu. 30'u pilotun "good/great" diye puanladığı normal uçuş; diğerleri titreşim, sensör hatası ve çarpma etiketli. Seçim ve indirme `scripts/fetch_px4_logs.py` ile tekrarlanabilir.
+- **ArduPilot:** 106 log (copter, plane, rover; ArduCopter 3.1–4.x). Hepsi çökmeden ayrıştırıldı ve analiz edildi.
+
+| Ölçüm (PX4, `scripts/real_log_benchmark.py`) | Sonuç |
+|---|---|
+| Kural motoru: normal uçuşlarda medyan sağlık skoru | 93 (problemli gruplarda 30–56) |
+| Kural motoru: normal ↔ problemli ayrımı (ROC AUC) | 0.83 |
+| ML, gerçek normal uçuşlarla eğitilmiş (Isolation Forest, 5 katlı çapraz doğrulama) | AUC 0.90, normal uçuşta alarm %7 |
+| ML, gerçek normal uçuşlarla eğitilmiş (autoencoder) | AUC 0.91–0.93 |
+| ML, yalnızca sentetik verilerle eğitilmiş (eski varsayılan) | AUC 0.50, normal uçuşta alarm %100 |
+
+Bu yüzden pakette gelen varsayılan ML modeli artık gerçek normal PX4 uçuşları ve sentetik uçuşların karışımıyla eğitilir (`scripts/build_default_model.py`). Kendi aracınızın normal uçuşlarıyla `fla ml train` kullanmak sonucu daha da iyileştirir.
+
+Doğrulama, gerçek loglarda çıkan yanlış alarmları da giderdi:
+- araç tipine göre modül seçimi (rover'da tutum, uçakta motor kontrolü yapılmaz);
+- yinelenen zaman damgalarında sahte "ani tutum sıçraması";
+- 1/f spektrumunda bant kenarındaki sahte salınım tepesi;
+- PX4'e özgü titreşim ölçeği;
+- hedefe göre tepki gecikmesi düşülmüş takip hatası;
+- PX4'te ayrı RTL anahtarıyla yapılan mod değişikliği.
 
 ## Mimari
 
@@ -135,7 +158,7 @@ Yeni bir kontrol eklemek için `src/fla/analyzers/` altına `BaseAnalyzer` alt s
 - [x] ML anomali tespiti ve kural/ML/hibrit değerlendirmesi
 - [x] Yerel LLM özeti + RAG
 - [x] Sürü analizi, öncesi/sonrası karşılaştırma
-- [ ] Gerçek uçuş logları ile eşik kalibrasyonu ve doğrulama
+- [x] Gerçek uçuş logları ile eşik kalibrasyonu ve doğrulama (PX4 Flight Review, ArduPilot)
 - [x] 3B uçuş yolu, sürü için animasyonlu tekrar
 - [ ] Harita üzerinde 3B tekrar (CesiumJS), sabit kanat (plane) için özel kontroller
 - [x] MkDocs dokümantasyon sitesi (`mkdocs serve`)

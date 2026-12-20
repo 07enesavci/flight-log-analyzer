@@ -378,7 +378,10 @@ def main() -> None:
         with st.expander("Ayarlar"):
             profile = st.selectbox("Araç profili", ["varsayılan", "small", "large", "liion"])
             ml = st.toggle(
-                "ML anomali tespiti", value=False, help="İlk kullanımda model eğitilir (birkaç saniye)."
+                "ML anomali tespiti",
+                value=False,
+                help="Gerçek ve sentetik normal uçuşlarla eğitilmiş hazır model kullanılır; kendi uçuşlarınızla "
+                "eğitmek için: fla ml train",
             )
             use_llm = st.toggle("Yerel LLM özeti (Ollama)", value=False)
             cfg_file = st.file_uploader("Özel eşik dosyası (YAML)", type=["yaml", "yml"])

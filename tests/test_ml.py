@@ -100,6 +100,7 @@ def test_get_model_trains_default_and_caches(monkeypatch: pytest.MonkeyPatch, tm
 
     original = det.synthetic_normal_flights
     monkeypatch.setenv("FLA_MODEL_DIR", str(tmp_path / "m"))
+    monkeypatch.setenv("FLA_PACKAGED_MODEL", "0")  # paket modeli yokmuş gibi: sentetik eğitim yolu
     monkeypatch.setattr(det, "_MODEL_CACHE", {})
     monkeypatch.setattr(det, "synthetic_normal_flights", lambda: original(n=4))
     m = get_model("iforest")
@@ -182,3 +183,27 @@ def test_lstm_sequences_and_missing_torch(monkeypatch: pytest.MonkeyPatch) -> No
         LSTMAutoencoderModel().fit(
             np.random.default_rng(0).normal(size=(50, 3)), ["a__mean", "b__mean", "c__mean"]
         )
+
+
+def test_packaged_real_model_is_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Pakette gerçek uçuşlarla eğitilmiş model varsa sentetik eğitim yapılmaz; kullanıcı modeli önceliklidir."""
+    import fla.ml.detect as det
+
+    for mt in ("iforest", "autoencoder"):
+        assert det.packaged_model_path(mt) is not None, f"{mt} paket modeli eksik (scripts/build_default_model.py)"
+    monkeypatch.setenv("FLA_MODEL_DIR", str(tmp_path / "m"))
+    monkeypatch.setattr(det, "_MODEL_CACHE", {})
+    monkeypatch.setattr(det, "synthetic_normal_flights", lambda *a, **k: pytest.fail("sentetik eğitim yapılmamalı"))
+    m = get_model("iforest")
+    assert m.synth_version is None and "gerçek" in m.training_note
+    # varsayılan konumda kalmış eski sentetik model → paket modeli tercih edilir
+    stale = det.make_model("iforest").fit(np.random.default_rng(0).normal(size=(200, len(m.names))), m.names)
+    stale.synth_version = det.SYNTH_VERSION
+    stale.save(det.default_model_path("iforest"))
+    det._MODEL_CACHE.clear()
+    assert "gerçek" in get_model("iforest").training_note
+    # kullanıcının kendi eğittiği model (synth_version=None) paket modelinden önce gelir
+    stale.synth_version = None
+    stale.save(det.default_model_path("iforest"))
+    det._MODEL_CACHE.clear()
+    assert get_model("iforest").training_note == ""

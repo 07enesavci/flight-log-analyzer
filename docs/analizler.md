@@ -10,6 +10,8 @@ Seviyeler:
 
 Çoğu kontrol yalnızca **havada geçen süreye** bakar (arm'lı ve kalkışa göre `flight.airborne_alt_m` = 1 m üstü). Böylece yerdeki gürültü yanlış alarm üretmez. Gereken veri logda yoksa modül atlanır ve raporun "Atlanan modüller" kısmında nedeni yazılır.
 
+**Araç tipi:** motor dengesi/hover kontrolleri yalnızca multikopterde çalışır. Tutum kontrolü rover'da çalışmaz. Uçakta yatış sınırı `LIM_ROLL_CD` parametresinden alınır (en az 90°). Varsayılan ML modeli yalnızca multikopter uçuşlarıyla eğitildiği için uçak ve rover loglarında atlanır; bu araçlar için `fla ml train` ile kendi modelinizi eğitin.
+
 ---
 
 ## Titreşim (`vibration`)
@@ -18,7 +20,7 @@ Seviyeler:
 
 | Kod | Seviye | Kural |
 |---|---|---|
-| `VIB_HIGH_X/Y/Z` | Uyarı / Kritik | Eksen titreşimi uçuşun en az %5'inde (`sustained_fraction`) 30 m/s² (`warn`) / 60 m/s² (`critical`) üstünde |
+| `VIB_HIGH_X/Y/Z` | Uyarı / Kritik | Eksen titreşimi uçuşun en az %5'inde (`sustained_fraction`) 30 m/s² (`warn`) / 60 m/s² (`critical`) üstünde. PX4'te 10 / 20 m/s² (`px4_warn`, `px4_critical`): metrik filtrelenmiş `sensor_combined`'dan türetildiği için daha düşük ölçeklidir; değerler Flight Review'daki etiketli uçuşlardan seçildi |
 | `VIB_CLIPPING` | Uyarı / Kritik | Clip sayacı uçuşta arttı: ivmeölçer ±16 g sınırına ulaştı, ivme verisi kesildi |
 | `VIB_Z_DOMINANT` | Bilgi | Z ortalaması X/Y'nin 1.6 katı (`z_dominance_ratio`) ve ≥15 m/s²: pervane dengesizliği veya sert montaj belirtisi |
 | `VIB_FFT_PEAK` | Bilgi / Uyarı | 20 Hz üstünde (`fft_min_freq_hz`) medyanın 6 katından (`fft_min_peak_ratio`) güçlü tepe. Harmonik notch parametre önerisi (`INS_HNTCH_*`) verilir. ESC RPM telemetrisi varsa tepenin motor dönüşünün kaçıncı harmoniği olduğu bulunur: örtüşürse RPM tabanlı notch (`INS_HNTCH_MODE=3`, PX4: `IMU_GYRO_DNF_EN`), örtüşmezse gövde rezonansı ve sabit notch önerilir |
@@ -31,7 +33,7 @@ Seviyeler:
 
 | Kod | Seviye | Kural |
 |---|---|---|
-| `BAT_LOW_CELL` | Uyarı / Kritik | Yük altında hücre başı voltaj < 3.5 V (`cell_warn_v`) / < 3.3 V (`cell_critical_v`). Li-ion için `--profile liion` |
+| `BAT_LOW_CELL` | Uyarı / Kritik | Yük altında hücre başı voltaj 2 sn boyunca (`low_cell_window_s`) < 3.5 V (`cell_warn_v`) / < 3.3 V (`cell_critical_v`). Kısa çökmeler `BAT_SAG` olarak raporlanır. Li-ion için `--profile liion` |
 | `BAT_SAG` | Uyarı | 1 sn içinde akım ≥5 A artarken hücre başı ≥0.25 V düşüş: iç direnç yüksek (yaşlı/soğuk batarya). Hücre başı iç direnç tahmini verilir |
 | `BAT_NO_CURRENT` | Bilgi | Akım sürekli ~0: akım sensörü yapılandırılmamış, mAh ve kalan süre ölçülemez |
 | `BAT_CONSUMPTION` | Bilgi | Ortalama akım, mAh/dk ve kapasitenin %80'ine göre tahmini uçuş süresi |
@@ -45,7 +47,7 @@ Seviyeler:
 |---|---|---|
 | `MOT_IMBALANCE` | Uyarı / Kritik | Bir motor hover'da ortalamadan %10 (`hover_imbalance_warn`) / %20 fazla çalışıyor: o motor/ESC/pervane zayıf |
 | `MOT_COG_OFFSET` | Uyarı | Bir taraftaki motorlar birlikte yüksek: ağırlık merkezi o tarafa kaymış (quad X/+ yerleşimi) |
-| `MOT_YAW_IMBALANCE` | Uyarı | CW ve CCW motor grupları arasında %6 (`yaw_group_imbalance_warn`) fark: eğik motor veya yanlış pervane |
+| `MOT_YAW_IMBALANCE` | Uyarı | CW ve CCW motor grupları arasında %15 (`yaw_group_imbalance_warn`) fark: eğik motor veya yanlış pervane. Sağlıklı gerçek uçuşlarda bu fark medyan %8'dir |
 | `MOT_SATURATION` | Uyarı / Kritik | Uçuşun %2'sinden fazlasında bir motor maks PWM'e 50 µs'den yakın: kontrol payı kalmamış |
 | `MOT_HOVER_THROTTLE_HIGH` | Uyarı | Hover gazı > 0.6 (`hover_throttle_warn`): araç ağır veya güçsüz (itki/ağırlık < 2) |
 
@@ -85,8 +87,8 @@ Haritada sorunlu bölümler kırmızı çizilir.
 | Kod | Seviye | Kural |
 |---|---|---|
 | `ATT_OSCILLATION` | Uyarı / Kritik | 2–15 Hz aralığında jiroskop/takip hatası spektrumunda medyanın 8 katı tepe ve ≥1° genlik: PID kazançları (P/D) fazla yüksek |
-| `ATT_TRACKING_ERROR` | Uyarı / Kritik | Roll/pitch istenen-gerçek farkı RMS > 3° / 6° veya maks > 15°: kazançlar düşük, rüzgâr veya motor doyumu |
-| `ATT_YAW_TRACKING` | Uyarı | Yaw takip hatası RMS > 10° |
+| `ATT_TRACKING_ERROR` | Uyarı / Kritik | Roll/pitch istenen-gerçek farkı RMS > 4° / 6° veya %99'luk > 15°: kazançlar düşük, rüzgâr veya motor doyumu. Aracın hedefi doğal tepki gecikmesiyle (en çok 0.25 sn) izlemesi hata sayılmaz |
+| `ATT_YAW_TRACKING` | Uyarı | Yaw hedefi sabitken takip hatası RMS > 10°. Dönüş sırasında ve dönüşten sonraki 2 sn sayılmaz |
 | `ATT_SUDDEN_JUMP` | Kritik | > 400 °/s ani tutum değişimi: çarpma, pervane kopması adayı |
 
 Çarpma varsa takip hatası çarpmadan önceki veriyle hesaplanır, böylece çarpmanın kendisi "PID kötü" diye yorumlanmaz.
@@ -164,6 +166,10 @@ Bu bölüm sağlık skorunu etkilemez. Ayrı bir **risk seviyesi** üretir: Dü�
 Havada geçen süre 10 Hz'e örneklenir. 22 kanal kullanılır: takip hataları, açısal hız, titreşim, clip hızı, motor farkı, göreli gaz, hücre voltajı değişim hızı, göreli akım, GPS sıçraması, hız, uydu, HDOP, fix kaybı, EKF oranı, Vcc sapması, manyetik alan sapması, dikey hız. 2 sn pencerelerde (1 sn adım) ortalama, standart sapma ve mutlak maksimum çıkarılır.
 
 Araca veya konuma göre seviyesi değişen kanallar (gaz, akım, alan şiddeti, uydu sayısı) uçuşun kendi medyanına göre normalize edilir. Model "bu araç için olağan dışı" değişimleri arar.
+
+Titreşim kanalları otopilotun uyarı eşiğine bölünerek birimsizleştirilir (PX4 ve ArduPilot ölçekleri farklıdır).
+
+**Hazır model:** pakette 30 gerçek, sağlıklı PX4 uçuşu (PX4 Flight Review) ve 16 sentetik uçuşla eğitilmiş `iforest` ve `autoencoder` modelleri gelir. 60 etiketli gerçek logda çapraz doğrulamayla ölçülen AUC 0.90–0.93'tür. Yalnızca sentetik veriyle eğitilen model gerçek loglarda ayrım yapamıyordu (AUC 0.50). Kendi aracınızın normal uçuşlarıyla `fla ml train` en iyi sonucu verir.
 
 Skor 0–1 arasıdır: 0.5 = eğitimdeki normal uçuşların en uç %1'i. Eşik 0.6 (`ml.score_threshold`). Eğitim aralığının çok dışına çıkan değerler her modelde yüksek skor alır (aralık koruması). `ML_ANOMALY` bulgusu en çok sapan 3 sinyali listeler ve skoru etkilemez.
 

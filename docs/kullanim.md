@@ -72,12 +72,28 @@ Loglar GPS zamanıyla senkronize edilir. GPS yoksa ilk arm anına göre yaklaş�
 ## ML
 
 ```bash
-fla analyze ucus.bin --ml                         # varsayılan model (ilk kullanımda sentetik veriyle eğitilir)
+fla analyze ucus.bin --ml                         # hazır model (gerçek PX4 + sentetik normal uçuşlarla eğitilmiş)
 fla ml train normal_ucuslarim/ --model iforest    # kendi aracınızın NORMAL uçuşlarıyla eğitin (önerilir)
 fla ml evaluate --seeds 3 -o degerlendirme.json   # kural / ML / hibrit karşılaştırması
 ```
 
 Model tipleri: `iforest` (varsayılan, hızlı), `ocsvm`, `autoencoder`, `lstm` (PyTorch kuruluysa).
+
+Model seçim sırası: `--model-path` ile verilen dosya → `fla ml train` ile eğittiğiniz model → pakette gelen
+hazır model (`iforest`, `autoencoder`) → (hiçbiri yoksa) sentetik uçuşlarla eğitilen model.
+
+### Gerçek loglarla doğrulama
+
+PX4 Flight Review'daki herkese açık, etiketli loglarla kural motorunu ve ML'i kendiniz ölçebilirsiniz:
+
+```bash
+python scripts/fetch_px4_logs.py --out real_logs/px4          # 60 log (~530 MB): normal / titreşim / sensör / çarpma
+python scripts/real_log_benchmark.py real_logs/px4            # sağlık skoru ve ML için AUC, yanlış alarm oranı
+python scripts/build_default_model.py real_logs/px4           # pakette gelen hazır modeli yeniden üret
+```
+
+Loglar onları yükleyen kişilere aittir. Yerel doğrulama için kullanın, depoya eklemeyin
+(`real_logs/` klasörü `.gitignore` içindedir).
 
 ## Örnek veri ve veri seti
 

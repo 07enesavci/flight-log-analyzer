@@ -22,7 +22,7 @@ import pandas as pd
 from fla.analyzers.util import airborne_intervals, altitude_series, interp_to, throttle_series, wrap180
 from fla.models import FlightLog
 
-FEATURE_VERSION = 1
+FEATURE_VERSION = 2  # 2: titreşim otopilot eşiğine göre birimsiz
 GRID_HZ = 10.0
 
 # kanal adı → Türkçe açıklama (bulgu metinlerinde "en çok sapan" kanalları anlatmak için)
@@ -106,8 +106,13 @@ def channel_grid(flight: FlightLog, cfg: dict[str, Any] | None = None) -> pd.Dat
         put("att_err_yaw", pd.Series(np.abs(wrap180(dyaw - yaw)), index=yaw.index) if yaw is not None and dyaw is not None
             else None)  # fmt: skip
     v = flight.vibration
+    # Titreşim, otopilotun kendi uyarı eşiğine bölünerek birimsizleştirilir: PX4 metriği (filtrelenmiş
+    # sensor_combined) ArduPilot VIBE'dan ~3 kat düşük ölçeklidir; böylece iki otopilotun uçuşları tek
+    # modelde karşılaştırılabilir.
+    vc = (cfg or {}).get("vibration", {}) or {}
+    vwarn = float(vc.get("px4_warn", 10.0) if flight.autopilot == "px4" else vc.get("warn", 30.0)) or 1.0
     for ax in "xyz":
-        put(f"vibe_{ax}", _col(v, f"vibe_{ax}"))
+        put(f"vibe_{ax}", _col(v, f"vibe_{ax}"), lambda x: x / vwarn)
     clips = [c for c in ("clip_0", "clip_1", "clip_2") if v is not None and c in v.columns]
     if clips and v is not None:
         cs = v[clips].sum(axis=1).astype(float)

@@ -60,6 +60,17 @@ def default_model_path(model_type: str = "iforest") -> Path:
     return model_dir() / f"{model_type}_v{FEATURE_VERSION}.joblib"
 
 
+def packaged_model_path(model_type: str = "iforest") -> Path | None:
+    """Pakette gelen, gerçek uçuşlarla eğitilmiş model (``scripts/build_default_model.py``); yoksa None.
+
+    ``FLA_PACKAGED_MODEL=0`` ile devre dışı bırakılabilir (o zaman sentetik model eğitilir).
+    """
+    if os.environ.get("FLA_PACKAGED_MODEL", "1") == "0":
+        return None
+    p = Path(__file__).resolve().parent.parent / "data" / "models" / f"{model_type}_v{FEATURE_VERSION}.joblib"
+    return p if p.is_file() else None
+
+
 def train(
     flights: list[FlightLog], model_type: str = "iforest", cfg: dict[str, Any] | None = None
 ) -> AnomalyModel:
@@ -92,7 +103,12 @@ def synthetic_normal_flights(n: int = 16, seed0: int = 1000) -> list[FlightLog]:
 
 
 def get_model(model_type: str = "iforest", path: str | Path | None = None) -> AnomalyModel:
-    """Model yükler; yoksa sentetik normal uçuşlarla eğitip kaydeder."""
+    """Model yükler.
+
+    Sıra: ``path`` verilmişse o dosya; yoksa kullanıcının ``fla ml train`` ile eğittiği varsayılan konumdaki
+    model; o da yoksa pakette gelen gerçek uçuş modeli; o da yoksa sentetik normal uçuşlarla eğitilip
+    kaydedilen model.
+    """
     p = Path(path) if path else default_model_path(model_type)
     key = str(p)
     if key in _MODEL_CACHE:
@@ -107,6 +123,15 @@ def get_model(model_type: str = "iforest", path: str | Path | None = None) -> An
         if model is not None and not path and sv is not None and sv != SYNTH_VERSION:
             log.info("Varsayılan model eski simülatör sürümüyle (%s) eğitilmiş, yeniden eğitiliyor", sv)
             model = None
+        if model is not None and not path and sv is not None and packaged_model_path(model_type):
+            model = None  # önceden eğitilmiş sentetik model: pakette gerçek veri modeli varsa o tercih edilir
+    if model is None and not path:
+        pp = packaged_model_path(model_type)
+        if pp is not None:
+            try:
+                model = AnomalyModel.load(pp)
+            except Exception as exc:
+                log.warning("Paket modeli yüklenemedi (%s): %s — sentetik model eğitilecek", pp, exc)
     if model is None:
         if path:
             raise FileNotFoundError(f"Model dosyası bulunamadı: {p}")
@@ -145,11 +170,17 @@ def detect_anomalies(
     mt = model_type or str(mcfg.get("model", "iforest"))
     model = model or get_model(mt, mcfg.get("model_path"))
     thr = float(mcfg.get("score_threshold", 0.6))
+    note = getattr(model, "training_note", "") or (
+        "sentetik normal uçuşlar"
+        if getattr(model, "synth_version", None) is not None
+        else "kullanıcı uçuşları"
+    )
     wf = window_features(flight, cfg)
     if wf.empty:
         return {
             "findings": [],
             "model": model.kind,
+            "training": note,
             "n_windows": 0,
             "threshold": thr,
             "anomaly_fraction": 0.0,
@@ -177,7 +208,8 @@ def detect_anomalies(
                 description=(
                     f"{model.kind} modeli {b - a:.0f} sn boyunca normal uçuşlardan sapma buldu (en yüksek skor "
                     f"{peak:.2f}, eşik {thr:.2f}). Normalden en çok sapan sinyaller: {chans}. ML bulguları "
-                    "kurallarla açıklanamayan durumları işaret eder; sağlık skoruna dahil edilmez."
+                    f"kurallarla açıklanamayan durumları işaret eder; sağlık skoruna dahil edilmez. Modelin "
+                    f"eğitim verisi: {note}."
                 ),
                 recommendation=(
                     "Bu zaman aralığını grafiklerde inceleyin. Kural tabanlı bir bulgu aynı aralıkta değilse, "
@@ -196,6 +228,7 @@ def detect_anomalies(
         "series": {"t": wf.t.tolist(), "score": np.round(score, 4).tolist()},
         "threshold": thr,
         "model": model.kind,
+        "training": note,
         "n_windows": len(wf.t),
         "anomaly_fraction": float(hit.mean()),
     }
