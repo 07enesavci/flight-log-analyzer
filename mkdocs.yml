@@ -23,6 +23,7 @@ nav:
   - Kurulum: kurulum.md
   - Kullanım: kullanim.md
   - Analizler: analizler.md
+  - SITL ve Ollama (Ubuntu): ubuntu_dogrulama.md
   - Katkı: katki.md
 markdown_extensions:
   - admonition

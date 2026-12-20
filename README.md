@@ -84,7 +84,8 @@ $ fla analyze 03_high_vibration.bin
 | `fla web` · `fla api` | Web arayüzü / REST API |
 | `fla cache info` · `fla cache clear` | Parquet önbellek |
 
-Tüm seçenekler: `fla KOMUT --help`. Ayrıntılar: [docs/kullanim.md](docs/kullanim.md)
+Tüm seçenekler: `fla KOMUT --help`. Ayrıntılar: [docs/kullanim.md](docs/kullanim.md). ArduPilot SITL, canlı
+izleme ve Ollama ile adım adım doğrulama: [docs/ubuntu_dogrulama.md](docs/ubuntu_dogrulama.md)
 
 ## Desteklenen formatlar
 
