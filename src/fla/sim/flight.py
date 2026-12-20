@@ -677,6 +677,11 @@ def _simulate(cfg: SimConfig, land_at: float | None) -> SimFlight:
     on_ground_i = air_i < 0.5
     acc_z = np.where(on_ground_i, -G + rng.normal(0, 0.05, len(imu_t)), acc_z)
     vib_f = float(fvib.params.get("freq_hz", 62.0)) if fvib is not None else 62.0
+    if fvib is not None and "harmonic" in fvib.params:
+        # pervane dengesizliği: titreşim motor dönüş frekansının k. harmoniğinde (ESC RPM ile aynı model)
+        thr_air = np.clip((pwm[airborne] - 1000.0) / 1000.0, 0.0, 1.0)
+        rot_hz = (ESC_RPM_IDLE + ESC_RPM_SPAN * float(np.median(thr_air))) / 60.0 if thr_air.size else 100.0
+        vib_f = float(fvib.params["harmonic"]) * rot_hz
     base_acc = (acc_x, acc_y, acc_z)
 
     def _add_vibration(
@@ -974,6 +979,9 @@ def write_bin(sim: SimFlight, path: str, truncate_bytes: int | None = None) -> s
     return path
 
 
+ESC_RPM_IDLE, ESC_RPM_SPAN = 1200.0, 9800.0  # sim motor modeli: RPM = boşta + aralık × motor komutu
+
+
 def esc_series(sim: SimFlight) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """ESC telemetri sinyalleri, 10 Hz: ``(t, {"rpm","volt","curr","temp","err"})``; her dizi (n, motor).
 
@@ -994,7 +1002,9 @@ def esc_series(sim: SimFlight) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     hot = cfg.fault("esc_overheat")
     desync = cfg.fault("esc_desync")
     dt = 0.1
-    rpm = np.where(armed[:, None], 1200.0 + 9800.0 * thr_m, 0.0) * (1 + rng.normal(0, 0.01, (n, nm)))
+    rpm = np.where(armed[:, None], ESC_RPM_IDLE + ESC_RPM_SPAN * thr_m, 0.0) * (
+        1 + rng.normal(0, 0.01, (n, nm))
+    )
     curr = tot[:, None] * share
     temp = np.empty((n, nm))
     err = np.abs(rng.normal(0.3, 0.2, (n, nm)))

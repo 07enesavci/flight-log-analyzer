@@ -134,6 +134,11 @@ SCENARIOS: list[Scenario] = [
     Scenario(24, "esc_desync", "ESC senkron kaybı (desync)", lambda s: _hover(
         s, esc_telemetry=True, faults=[Fault("esc_desync", t_start=40.0, t_end=41.2, params={"motor": 2})]),
         expected={"ESC_RPM_DROPOUT"}, forbidden={"ESC_TEMP_HIGH", "ESC_TELEM_ERRORS", "GPS_FIX_LOST"}),
+    Scenario(25, "prop_imbalance", "Pervane dengesizliği (RPM harmoniği, ESC telemetrili)", lambda s: _hover(
+        s, imu_rate=25, batch_rate=1000, esc_telemetry=True,
+        faults=[Fault("vibration", t_start=12.0, magnitude=36.0, params={"harmonic": 2})]),
+        expected={"VIB_HIGH_Z", "VIB_FFT_PEAK"}, forbidden={"ESC_RPM_IMBALANCE", "GPS_FIX_LOST"},
+        ardupilot_only={"VIB_FFT_PEAK"}),
 ]  # fmt: skip
 
 SCENARIOS_BY_NAME = {s.name: s for s in SCENARIOS}

@@ -82,7 +82,7 @@ Model tipleri: `iforest` (varsayılan, hızlı), `ocsvm`, `autoencoder`, `lstm` 
 ## Örnek veri ve veri seti
 
 ```bash
-fla scenarios                      # 24 senaryo ve beklenen bulgular
+fla scenarios                      # 25 senaryo ve beklenen bulgular
 fla demo demo_logs/ --px4 --swarm  # örnek loglar (+ PX4 + sürü) ve analiz
 fla dataset veri/ --seeds 5 --px4  # etiketli veri seti: loglar + labels.json (arıza zaman aralıkları)
 ```

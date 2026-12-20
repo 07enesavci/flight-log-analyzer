@@ -21,7 +21,7 @@ Seviyeler:
 | `VIB_HIGH_X/Y/Z` | Uyarı / Kritik | Eksen titreşimi uçuşun en az %5'inde (`sustained_fraction`) 30 m/s² (`warn`) / 60 m/s² (`critical`) üstünde |
 | `VIB_CLIPPING` | Uyarı / Kritik | Clip sayacı uçuşta arttı: ivmeölçer ±16 g sınırına ulaştı, ivme verisi kesildi |
 | `VIB_Z_DOMINANT` | Bilgi | Z ortalaması X/Y'nin 1.6 katı (`z_dominance_ratio`) ve ≥15 m/s²: pervane dengesizliği veya sert montaj belirtisi |
-| `VIB_FFT_PEAK` | Bilgi / Uyarı | 20 Hz üstünde (`fft_min_freq_hz`) medyanın 6 katından (`fft_min_peak_ratio`) güçlü tepe. Harmonik notch parametre önerisi (`INS_HNTCH_*`) verilir |
+| `VIB_FFT_PEAK` | Bilgi / Uyarı | 20 Hz üstünde (`fft_min_freq_hz`) medyanın 6 katından (`fft_min_peak_ratio`) güçlü tepe. Harmonik notch parametre önerisi (`INS_HNTCH_*`) verilir. ESC RPM telemetrisi varsa tepenin motor dönüşünün kaçıncı harmoniği olduğu bulunur: örtüşürse RPM tabanlı notch (`INS_HNTCH_MODE=3`, PX4: `IMU_GYRO_DNF_EN`), örtüşmezse gövde rezonansı ve sabit notch önerilir |
 
 **Neden önemli:** Yüksek titreşim EKF'in ivmeölçere güvenini bozar. Araç irtifa tutamaz, aşırı durumda tırmanarak kontrolden çıkabilir.
 

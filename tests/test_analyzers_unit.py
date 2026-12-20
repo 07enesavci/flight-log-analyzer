@@ -284,3 +284,16 @@ def test_esc_temperature_single_hot_motor() -> None:
     esc = _esc_table({k: np.where(air, 6000.0, 0.0) for k in range(4)}, temp=temps)
     f = next(x for x in _run("esc", _base_log(esc=esc)) if x.code == "ESC_TEMP_HIGH")
     assert f.severity is Severity.WARNING and f.metrics["esc"] == 2 and "bu ESC/motora özgü" in f.description
+
+
+def test_motor_harmonic_from_esc_rpm() -> None:
+    from fla.analyzers.vibration import motor_harmonic
+
+    air = (T > 12) & (T < 88)
+    esc = _esc_table({k: np.where(air, 6000.0, 0.0) for k in range(4)})  # 100 Hz dönüş
+    log = _base_log(esc=esc)
+    h = motor_harmonic(log, CFG, 201.0)
+    assert h is not None and abs(h["rot_hz"] - 100.0) < 0.5 and h["harmonic"] == 2.0
+    assert motor_harmonic(log, CFG, 100.0)["harmonic"] == 1.0  # type: ignore[index]
+    assert motor_harmonic(log, CFG, 147.0)["harmonic"] == 0.0  # type: ignore[index]  # rezonans
+    assert motor_harmonic(_base_log(), CFG, 100.0) is None  # ESC telemetrisi yok

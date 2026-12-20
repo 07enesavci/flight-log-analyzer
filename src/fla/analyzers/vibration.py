@@ -8,11 +8,13 @@ import numpy as np
 
 from fla.analyzers.base import BaseAnalyzer
 from fla.analyzers.util import (
+    airborne_mask,
     airborne_part,
     batch_spectrum,
     dominant_peak,
     fmt_intervals,
     fmt_ratio,
+    hover_mask,
     peak_in_spectrum,
     runs,
     sample_rate,
@@ -25,6 +27,35 @@ REC_VIB = (
     "titreşim sönümleyici (damper/köpük) montajını kontrol edin; motor yataklarını, gevşek vida ve "
     "kabloları kontrol edin. Ayrıntı: ArduPilot 'Measuring Vibration' dokümanı."
 )
+
+
+def motor_harmonic(
+    log: FlightLog, cfg: dict[str, Any], freq: float, tol: float = 0.08
+) -> dict[str, float] | None:
+    """FFT tepesi ``freq`` motor dönüşünün harmoniği mi? (ESC RPM telemetrisinden, hover'da).
+
+    Dönüş: ``{"rpm", "rot_hz", "harmonic"}``; ``harmonic`` 1-4 arası örtüşen harmonik, örtüşme yoksa 0.
+    ESC telemetrisi yoksa ``None``. Not: ESC'ler elektriksel RPM bildirebilir; ArduPilot'ta motor kutup
+    sayısı (SERVO_BLH_POLES) doğru girilmemişse oran tutmaz.
+    """
+    esc = log.esc
+    if esc is None or esc.empty or "rpm" not in esc:
+        return None
+    hov = hover_mask(log, esc.index, cfg)
+    rpm = esc["rpm"].to_numpy(dtype=float)
+    sel = hov & np.isfinite(rpm) & (rpm > 300)
+    if sel.sum() < 20:
+        sel = airborne_mask(log, esc.index, cfg) & np.isfinite(rpm) & (rpm > 300)
+        if sel.sum() < 20:
+            return None
+    r = float(np.median(rpm[sel]))
+    rot = r / 60.0
+    best = 0
+    for k in (1, 2, 3, 4):
+        if abs(freq / (k * rot) - 1.0) <= tol:
+            best = k
+            break
+    return {"rpm": r, "rot_hz": rot, "harmonic": float(best)}
 
 
 class VibrationAnalyzer(BaseAnalyzer):
@@ -182,12 +213,42 @@ class VibrationAnalyzer(BaseAnalyzer):
             return []
         notch_on = log.params.get("INS_HNTCH_ENABLE", 0.0) == 1.0
         freq = pk["freq"]
+        harm = motor_harmonic(log, cfg, freq)
+        origin = ""
         rec = (
             f"Baskın titreşim ~{freq:.0f} Hz. Bu genellikle motor/pervane dönüş frekansı veya harmoniğidir. "
             f"Harmonik notch filtre önerisi: INS_HNTCH_ENABLE=1, INS_HNTCH_FREQ≈{freq:.0f}, "
             f"INS_HNTCH_BW≈{freq / 2:.0f}, INS_HNTCH_MODE=1 (gaz tabanlı) veya ESC telemetrisi varsa 3."
         )
-        if notch_on:
+        if harm is not None:
+            rot, k = harm["rot_hz"], int(harm["harmonic"])
+            if k:
+                hmncs = 1 | (1 << (k - 1))
+                origin = (
+                    f" ESC telemetrisine göre hover'da motorlar ~{harm['rpm']:.0f} RPM (≈{rot:.0f} Hz) dönüyor; "
+                    f"tepe motor dönüşünün {k}. harmoniği ile örtüşüyor"
+                    + (" (2 kanatlı pervanede kanat geçiş frekansı)" if k == 2 else "")
+                    + ": kaynak motor/pervane."
+                )
+                rec = (
+                    f"Tepe motor dönüş frekansına bağlı: RPM tabanlı harmonik notch en iyi sonucu verir. "
+                    f"INS_HNTCH_ENABLE=1, INS_HNTCH_MODE=3 (ESC telemetrisi), INS_HNTCH_REF=1, "
+                    f"INS_HNTCH_FREQ≈{0.8 * rot:.0f} (hover dönüş frekansının ~%80'i), INS_HNTCH_BW≈{0.4 * rot:.0f}, "
+                    f"INS_HNTCH_HMNCS={hmncs} (1. ve {k}. harmonik). Motor başına ayrı notch için "
+                    f"INS_HNTCH_OPTS'ta 'çoklu kaynak' (2) bitini açın. Önce pervane dengesini kontrol edin."
+                )
+            else:
+                origin = (
+                    f" ESC telemetrisine göre motorlar ~{harm['rpm']:.0f} RPM (≈{rot:.0f} Hz) dönüyor; tepe motor "
+                    f"harmonikleriyle örtüşmüyor (oran {freq / rot:.2f}): kaynak büyük olasılıkla gövde/kol "
+                    f"rezonansı, gevşek parça veya uçuş kontrolcüsü montajı."
+                )
+                rec = (
+                    f"Tepe motor hızıyla değişmiyor: sabit frekanslı notch kullanın (INS_HNTCH_ENABLE=1, "
+                    f"INS_HNTCH_MODE=0, INS_HNTCH_FREQ≈{freq:.0f}, INS_HNTCH_BW≈{freq / 4:.0f}). Kolları, vidaları, "
+                    f"anten/GPS direğini ve kontrolcü titreşim sönümleyicisini kontrol edin."
+                )
+        if notch_on and not (harm and harm["harmonic"]):
             rec = (
                 f"Notch filtre açık ancak ~{freq:.0f} Hz'de belirgin tepe var: INS_HNTCH_FREQ "
                 f"(şu an {log.params.get('INS_HNTCH_FREQ', 0):.0f} Hz) ve bant genişliğini bu frekansa göre ayarlayın."
@@ -197,13 +258,20 @@ class VibrationAnalyzer(BaseAnalyzer):
                 f"Baskın titreşim ~{freq:.0f} Hz. PX4'te IMU_GYRO_DNF_EN (dinamik notch) ve IMU_GYRO_NF0_FRQ≈"
                 f"{freq:.0f} parametreleriyle notch filtre ayarlayın; önce mekanik kaynağı giderin."
             )
+            if harm is not None and harm["harmonic"]:
+                rec = (
+                    f"Tepe motor dönüşünün {int(harm['harmonic'])}. harmoniği: PX4'te ESC RPM tabanlı dinamik notch "
+                    f"açın (IMU_GYRO_DNF_EN=1, ESC RPM biti), IMU_GYRO_DNF_HMC={int(harm['harmonic'])} ve "
+                    f"IMU_GYRO_DNF_MIN≈{0.8 * harm['rot_hz']:.0f}. Önce pervane dengesini kontrol edin."
+                )
         return [
             self.finding(
                 "VIB_FFT_PEAK",
                 Severity.WARNING if high else Severity.INFO,
                 f"Titreşim spektrumunda {freq:.0f} Hz baskın tepe",
                 f"{source} ({col}, {fs:.0f} Hz) frekans analizinde {freq:.1f} Hz'de baskın tepe "
-                f"bulundu (tepe/medyan oranı {fmt_ratio(pk['ratio'])}, genlik ≈{pk['amplitude']:.1f} m/s²).",
+                f"bulundu (tepe/medyan oranı {fmt_ratio(pk['ratio'])}, genlik ≈{pk['amplitude']:.1f} m/s²)."
+                + origin,
                 rec,
                 metrics={
                     "fft_peak_hz": freq,
@@ -211,6 +279,11 @@ class VibrationAnalyzer(BaseAnalyzer):
                     "fft_peak_amp": pk["amplitude"],
                     "fft_sample_rate_hz": fs,
                     "fft_source": "batch" if source.startswith("batch") else "imu",
+                    **(
+                        {"motor_rot_hz": harm["rot_hz"], "motor_harmonic": harm["harmonic"]}
+                        if harm is not None
+                        else {}
+                    ),
                 },
                 plot_hint=["imu_fft"],
             )
