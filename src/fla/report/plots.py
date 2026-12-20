@@ -203,6 +203,44 @@ def plot_esc(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go
     return _finish(fig, "ESC telemetrisi (RPM ve sıcaklık)", height=420 if rows == 2 else 320)
 
 
+def plot_airspeed(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    a = log.airspeed
+    if a is None or a.empty or "airspeed" not in a:
+        return None
+    fig = go.Figure()
+    _line(fig, a["airspeed"], "hava hızı", PALETTE[0])
+    if log.gps is not None and "speed" in log.gps:
+        _line(fig, log.gps["speed"], "yer hızı (GPS)", PALETTE[1], dash="dot")
+    from fla.analyzers.plane import _min_airspeed
+
+    vmin, src = _min_airspeed(log, cfg.get("plane", {}))
+    _hline(fig, vmin, f"minimum ({src})", Severity.WARNING.color)
+    _shade(fig, findings, ("PLANE_AIRSPEED",), "airspeed")
+    return _finish(fig, "Hava hızı", "m/s")
+
+
+def plot_tecs(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
+    tc = log.tecs
+    if tc is None or tc.empty:
+        return None
+    has_spd = "spd" in tc and tc["spd"].notna().any()
+    rows = 2 if has_spd else 1
+    fig = make_subplots(rows=rows, cols=1, shared_xaxes=True, vertical_spacing=0.07)
+    if "alt" in tc:
+        _line(fig, tc["alt"], "irtifa", PALETTE[0], row=1)
+    if "alt_dem" in tc:
+        _line(fig, tc["alt_dem"], "istenen irtifa", PALETTE[1], row=1, dash="dot")
+    if has_spd:
+        _line(fig, tc["spd"], "hız", PALETTE[2], row=2)
+        if "spd_dem" in tc:
+            _line(fig, tc["spd_dem"], "istenen hız", PALETTE[3], row=2, dash="dot")
+    _shade(fig, findings, ("PLANE_TECS", "PLANE_THROTTLE"), "tecs")
+    fig.update_yaxes(title_text="m", row=1, col=1)
+    if has_spd:
+        fig.update_yaxes(title_text="m/s", row=2, col=1)
+    return _finish(fig, "TECS: irtifa ve hız takibi", height=420 if rows == 2 else 320)
+
+
 def plot_imu_fft(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -> go.Figure | None:
     from scipy import signal
 
@@ -446,6 +484,8 @@ PLOTS: dict[str, Callable[[FlightLog, list[Finding], dict[str, Any]], go.Figure 
     "battery": plot_battery,
     "motors": plot_motors,
     "esc": plot_esc,
+    "airspeed": plot_airspeed,
+    "tecs": plot_tecs,
     "attitude": plot_attitude,
     "gps_quality": plot_gps,
     "compass": plot_compass,
@@ -461,6 +501,8 @@ PLOT_TITLES = {
     "battery": "Batarya",
     "motors": "Motorlar",
     "esc": "ESC telemetrisi",
+    "airspeed": "Hava hızı",
+    "tecs": "TECS",
     "attitude": "Tutum",
     "gps_quality": "GPS",
     "compass": "Pusula",

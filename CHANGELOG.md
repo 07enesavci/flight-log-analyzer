@@ -13,6 +13,9 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [Se
   kullanımda ~1 sn'de eğitilip önbelleğe alınır. Sentetik model gerçek loglarda işe yaramıyordu (AUC 0.50);
   yenisi AUC 0.90. Raporda modelin eğitim verisi gösterilir.
 - Modüller araç tipini bildirir; uçak ve rover loglarında multikopter kontrolleri çalışmaz.
+- **Sabit kanat modülü (`plane`):** düşük hava hızı / stall riski, tıkalı pitot, sağlıksız sensör, hava hızı
+  kalibrasyonu, TECS irtifa ve hız takibi, gaz doyumu. ArduPilot `ARSP`/`TECS`, PX4 `airspeed_validated`/
+  `tecs_status` okunur; raporda hava hızı ve TECS grafikleri (önbellek sürümü 6).
 - **`fla live`:** canlı MAVLink telemetri izleme (UDP, TCP, seri port; `.tlog` yeniden oynatma). Titreşim,
   clipping, hücre voltajı, GPS, EKF, ESC sıcaklığı/durması, motor doyumu, eğim, Vcc, bağlantı kaybı, imzasız
   paketler ve araç hata mesajları için anlık uyarılar; canlı panel, `--json` satır çıktısı, `--record` ile

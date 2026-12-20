@@ -26,7 +26,7 @@ TOPICS = [
     "actuator_outputs", "sensor_combined", "vehicle_magnetometer", "sensor_mag", "estimator_status",
     "estimator_innovation_test_ratios", "system_power", "vehicle_status", "vehicle_air_data", "input_rc",
     "vehicle_imu_status", "vehicle_local_position", "failsafe_flags", "vehicle_land_detected", "mission",
-    "esc_status", "sensor_accel_fifo",
+    "esc_status", "sensor_accel_fifo", "airspeed_validated", "airspeed", "tecs_status",
 ]  # fmt: skip
 
 
@@ -348,6 +348,28 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:
 
     flight.esc = _px4_esc(tp, t0)
     flight.imu_batch = _px4_accel_fifo(tp, t0)
+
+    # ---------------------------------------------------------------- sabit kanat: hava hızı, TECS
+    _, asv = tp.get("airspeed_validated", "airspeed")
+    if asv is not None:
+        aspd = _field(asv, "calibrated_airspeed_m_s", "indicated_airspeed_m_s", "true_airspeed_m_s")
+        if aspd is not None:
+            flight.airspeed = _frame(asv, t0, {"airspeed": aspd})
+    _, tc = tp.get("tecs_status")
+    if tc is not None:
+
+        def pick(*names: str) -> Any:
+            return next((tc[n] for n in names if n in tc), None)
+
+        cols = {
+            "alt": pick("altitude_filtered", "altitude_reference"),
+            "alt_dem": pick("altitude_sp"),
+            "spd": pick("true_airspeed_filtered", "airspeed_filtered"),
+            "spd_dem": pick("true_airspeed_sp", "airspeed_sp"),
+            "thr": pick("throttle_sp", "throttle_integ"),
+        }
+        if cols["alt"] is not None and cols["alt_dem"] is not None:
+            flight.tecs = _frame(tc, t0, cols)
 
     # ---------------------------------------------------------------- pusula
     mags = []

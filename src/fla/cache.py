@@ -26,7 +26,7 @@ from fla.models import TABLE_FIELDS, FlightLog
 
 log = logging.getLogger(__name__)
 
-CACHE_VERSION = "5"
+CACHE_VERSION = "6"
 
 
 def cache_dir() -> Path:

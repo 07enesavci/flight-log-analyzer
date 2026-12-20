@@ -36,7 +36,7 @@ GPS_LEAP_SECONDS = 18
 NEEDED_TYPES = [
     "VIBE", "BAT", "CURR", "GPS", "ATT", "RCOU", "RCIN", "MAG", "MAG2", "MAG3", "XKF4", "NKF4", "POWR",
     "BARO", "CTUN", "IMU", "IMU2", "IMU3", "MODE", "ERR", "EV", "ARM", "MSG", "PARM", "CMD", "MAVC", "VER", "EKF4",
-    "ISBH", "ISBD", "ESC",
+    "ISBH", "ISBD", "ESC", "ARSP", "TECS",
 ]  # fmt: skip
 
 VEHICLE_PATTERNS = [
@@ -510,6 +510,23 @@ def parse_ardupilot(path: str | Path, keep_raw: bool = False) -> FlightLog:
         )  # fmt: skip
     flight.imu_batch = _imu_batch(src, t0)
     flight.esc = _esc(src, t0)
+
+    # ---------------------------------------------------------------- sabit kanat: hava hızı, TECS
+    arsp = src.get("ARSP")
+    if arsp is not None:
+        flight.airspeed = _build(
+            _select_instance(arsp, 0), {"airspeed": ["Airspeed"], "healthy": ["H", "Health"]}, t0
+        )
+    if flight.airspeed is None and ctun is not None and "As" in ctun.columns:
+        flight.airspeed = _build(ctun, {"airspeed": ["As"]}, t0)  # ArduPlane CTUN.As
+    tecs = src.get("TECS")
+    if tecs is not None:
+        tc = _build(
+            tecs, {"alt": ["h"], "alt_dem": ["hdem"], "spd": ["sp"], "spd_dem": ["spdem"], "thr": ["th"]}, t0
+        )
+        if tc is not None and "thr" in tc and float(tc["thr"].abs().max()) > 1.5:
+            tc["thr"] = tc["thr"] / 100.0  # eski sürümlerde yüzde
+        flight.tecs = tc
 
     # ---------------------------------------------------------------- olaylar
     flight.events = _events(src, t0, vehicle)

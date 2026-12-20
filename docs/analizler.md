@@ -127,6 +127,24 @@ Haritada sorunlu bölümler kırmızı çizilir.
 
 ---
 
+## Sabit kanat (`plane`)
+
+Yalnızca uçak loglarında çalışır. **Veri:** ArduPilot `ARSP` (veya `CTUN.As`) ve `TECS`; PX4 `airspeed_validated` ve `tecs_status`. Kalkış ve iniş dışarıda kalsın diye 10 m (`min_check_alt_m`) üstü değerlendirilir.
+
+| Kod | Seviye | Kural |
+|---|---|---|
+| `PLANE_AIRSPEED_LOW` | Uyarı / Kritik | Hava hızı en az 1 sn minimumun %90'ının (`stall_margin`) altında. Minimum: `ARSPD_FBW_MIN` / `AIRSPEED_MIN` / `FW_AIRSPD_STALL` / `FW_AIRSPD_MIN`. Minimumun %75'inin altı kritik |
+| `PLANE_AIRSPEED_BLOCKED` | Kritik | GPS yer hızı > 10 m/s iken hava hızı en az 5 sn < 3 m/s: tıkalı/donmuş pitot veya kopuk hortum |
+| `PLANE_AIRSPEED_UNHEALTHY` | Uyarı | Otopilot hava hızı sensörünü en az 2 sn sağlıksız işaretledi |
+| `PLANE_AIRSPEED_CALIBRATION` | Uyarı | Uçuş boyunca medyan \|hava hızı − yer hızı\| > 12 m/s: rüzgârla açıklanamaz, ölçek hatası |
+| `PLANE_TECS_ALT_ERROR` | Uyarı / Kritik | TECS irtifa takibi RMS > 5 m / 10 m |
+| `PLANE_TECS_SPEED_ERROR` | Uyarı / Kritik | TECS hız takibi RMS > 3 / 5 m/s |
+| `PLANE_THROTTLE_SATURATED` | Uyarı | Uçuşun %30'undan fazlasında TECS gazı ≥ %95: itki yetersiz |
+
+**Neden önemli:** Sabit kanatta en büyük risk hız kaybıdır (stall). Hava hızı sensörü arızalandığında kontrolcü yanlış ölçüme göre gaz ve yunuslama verir; bu doğrudan stall'a götürebilir.
+
+---
+
 ## Güvenlik değerlendirmesi
 
 Bu bölüm sağlık skorunu etkilemez. Ayrı bir **risk seviyesi** üretir: Düşük / Orta (1 uyarı) / Yüksek (kritik veya ≥2 uyarı). Bulgular saldırı **kanıtı değil**, inceleme gerektiren belirtilerdir. Çok yollu yansıma, parazit veya yetkili operatör eylemleri de benzer izler bırakabilir.

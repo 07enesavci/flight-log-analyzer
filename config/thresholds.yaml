@@ -55,6 +55,22 @@ motors:
   hover_min_duration_s: 3.0
   yaw_group_imbalance_warn: 0.15   # CW vs CCW grup farkı (bağıl); sağlıklı gerçek uçuşlarda medyan ~%8, p90 ~%15
 
+plane:                         # sabit kanat (yalnızca vehicle_type=plane)
+  airspeed_min_default: 9.0    # m/s; ARSPD_FBW_MIN / AIRSPEED_MIN / FW_AIRSPD_STALL / FW_AIRSPD_MIN yoksa
+  stall_margin: 0.9            # hava hızı < minimum × 0.9 → stall riski
+  low_airspeed_min_s: 1.0
+  min_check_alt_m: 10.0        # kalkış/iniş dışı: bu irtifanın üstü değerlendirilir
+  pitot_block_airspeed: 3.0    # m/s altı "okumuyor"
+  pitot_block_groundspeed: 10.0
+  pitot_block_min_s: 5.0
+  airspeed_gps_diff_warn: 12.0 # m/s; uçuş boyu medyan |hava hızı − yer hızı|
+  tecs_alt_rms_warn_m: 5.0
+  tecs_alt_rms_critical_m: 10.0
+  tecs_spd_rms_warn_mps: 3.0
+  tecs_spd_rms_critical_mps: 5.0
+  thr_saturation_level: 0.95
+  thr_saturation_fraction_warn: 0.3
+
 esc:
   temp_warn_c: 85.0            # ESC sıcaklığı (BLHeli_32/AM32 telemetrisi)
   temp_critical_c: 105.0

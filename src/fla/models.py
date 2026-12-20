@@ -31,6 +31,8 @@ TABLE_FIELDS: tuple[str, ...] = (
     "imu",
     "imu_batch",
     "esc",
+    "airspeed",
+    "tecs",
 )
 
 
@@ -82,6 +84,8 @@ class FlightLog:
     # batch (no), acc_x/y/z (m/s²), rate (Hz). FFT için; düşük hızlı IMU kaydını tamamlar.
     imu_batch: pd.DataFrame | None = None
     esc: pd.DataFrame | None = None  # ESC telemetrisi (uzun biçim): inst, rpm, volt, curr, temp, err
+    airspeed: pd.DataFrame | None = None  # airspeed (m/s, gösterilen), [healthy (0/1)] — sabit kanat
+    tecs: pd.DataFrame | None = None  # alt, alt_dem (m), spd, spd_dem (m/s), [thr (0-1)] — sabit kanat TECS
     extra_mags: list[pd.DataFrame] = field(default_factory=list)  # ikinci/üçüncü pusula
     events: list[dict[str, Any]] = field(default_factory=list)  # mod, hata, failsafe, arm...
     messages: list[dict[str, Any]] = field(default_factory=list)  # MSG / log metinleri
