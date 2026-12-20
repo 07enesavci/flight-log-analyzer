@@ -243,16 +243,26 @@ def fmt_ratio(r: float) -> str:
 
 
 def peak_in_spectrum(f: np.ndarray, p: np.ndarray, fmin: float, fmax: float) -> dict[str, float] | None:
-    """'spectrum' ölçekli güç spektrumunda [fmin, fmax] aralığındaki baskın tepe."""
-    band = (f >= fmin) & (f <= fmax)
-    if band.sum() < 3:
+    """'spectrum' ölçekli güç spektrumunda [fmin, fmax] aralığındaki baskın tepe.
+
+    Yalnızca gerçek yerel maksimumlar (iki komşusundan da büyük; bant kenarında bandın dışındaki
+    komşuyla karşılaştırılır) aday olur: aşağı doğru azalan (1/f) bir spektrumda bant kenarı tepe
+    sayılmaz. ``ratio`` tepenin çevresine göre (``[f/2, 2f]`` aralığının medyanı) hesaplanır.
+    """
+    band = np.flatnonzero((f >= fmin) & (f <= fmax))
+    if len(band) < 3:
         return None
-    fb, pb = f[band], p[band]
-    i = int(np.argmax(pb))
-    med = float(np.median(pb)) or 1e-12
+    cand = band[(band > 0) & (band < len(p) - 1)]
+    cand = cand[(p[cand] > p[cand - 1]) & (p[cand] >= p[cand + 1])]
+    if len(cand) == 0:
+        return None
+    i = int(cand[np.argmax(p[cand])])
+    fpk = float(f[i])
+    near = (f >= fpk / 2) & (f <= fpk * 2)
+    med = float(np.median(p[near])) or 1e-12
     # 'spectrum' ölçeklemede tepe gücü ≈ A²/2 (pencere etkisiyle kabaca)
-    amp = math.sqrt(2.0 * float(pb[max(0, i - 1) : i + 2].sum()))
-    return {"freq": float(fb[i]), "ratio": float(pb[i] / med), "amplitude": amp}
+    amp = math.sqrt(2.0 * float(p[max(0, i - 1) : i + 2].sum()))
+    return {"freq": fpk, "ratio": float(p[i] / med), "amplitude": amp}
 
 
 def batch_spectrum(

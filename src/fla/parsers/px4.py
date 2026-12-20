@@ -272,7 +272,24 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:
         )
 
     # ---------------------------------------------------------------- motorlar
-    _, ao = tp.get("actuator_outputs")
+    # Yeni PX4 (v1.14+) motor çıkışlarını çoğunlukla 1 numaralı actuator_outputs örneğine yazar; 0 numaralı
+    # örnek boş (hep 0/1000) kalabilir. Değişkenliği en yüksek (gerçekten süren) örneği seç.
+    ao = None
+    best = -1.0
+    for mid in tp.instances("actuator_outputs") or [0]:
+        _, cand = tp.get("actuator_outputs", multi_id=mid)
+        if cand is None:
+            continue
+        spread = max(
+            (
+                float(np.nanstd(cand[f"output[{k}]"]))
+                for k in range(16)
+                if f"output[{k}]" in cand and len(cand[f"output[{k}]"]) > 1
+            ),
+            default=0.0,
+        )
+        if spread > best:
+            ao, best = cand, spread
     if ao is not None:
         n_out = int(np.max(ao["noutputs"])) if "noutputs" in ao else 8
         n_mot = int(params.get("CA_ROTOR_COUNT", 0) or 0) or None

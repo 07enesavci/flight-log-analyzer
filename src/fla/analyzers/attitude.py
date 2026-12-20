@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from fla.analyzers.base import BaseAnalyzer
 from fla.analyzers.util import (
@@ -129,8 +130,19 @@ class AttitudeAnalyzer(BaseAnalyzer):
         # ---------------------------------------------------------------- yaw
         if "des_yaw" in att and att["des_yaw"].notna().any():
             ey = wrap180(att["des_yaw"] - att["yaw"])
-            ey = ey[np.isfinite(ey)]
-            if len(ey):
+            # Yalnızca yaw hedefinin sabit olduğu anlar: hedef değişirken (görev noktası dönüşü, çubuk)
+            # aracın dönüş hızı sınırıyla geriden gelmesi normaldir, yaw otoritesi sorunu değildir.
+            tt = att.index.to_numpy(dtype=float)
+            dsp = np.abs(
+                wrap180(np.gradient(att["des_yaw"].to_numpy(dtype=float))) / np.maximum(np.gradient(tt), 1e-3)
+            )
+            steady = pd.Series(dsp < float(c.get("yaw_steady_rate_dps", 20.0)), index=att.index)
+            # dönüş bittikten sonraki 2 sn de yakalama süresi sayılır
+            win = max(1, round(2.0 * sample_rate(att.index)))
+            steady = steady & ~(~steady).rolling(win, min_periods=1).max().astype(bool)
+            ey = np.asarray(ey, dtype=float)
+            ey = ey[steady.to_numpy() & np.isfinite(ey)]
+            if len(ey) > 20:
                 yrms = float(np.sqrt(np.mean(ey**2)))
                 if yrms > float(c.get("yaw_rms_err_warn_deg", 10.0)):
                     out.append(
