@@ -238,6 +238,26 @@ def write_ulg(sim: SimFlight, path: str, truncate_bytes: int | None = None) -> s
     out = np.zeros((n10, 16))
     out[:, :4] = d["pwm"][i10]
     w.add_data("actuator_outputs", {"timestamp": t10, "noutputs": 4, "output": out})
+    batch = sim.meta.get("batch")
+    if batch is not None:
+        # PX4 sensor_accel_fifo (SDLOG_PROFILE "yüksek hızlı IMU"): mesaj başına ≤32 örnek, int16 × scale
+        w.add_format("sensor_accel_fifo", [
+            ("uint64_t", "timestamp"), ("uint64_t", "timestamp_sample"), ("uint32_t", "device_id"),
+            ("float", "dt"), ("float", "scale"), ("uint8_t", "samples"),
+            ("int16_t[32]", "x"), ("int16_t[32]", "y"), ("int16_t[32]", "z"),
+        ])  # fmt: skip
+        rate = float(batch["rate"])
+        nb, L, _ = batch["acc"].shape
+        scale = 1.0 / 208.0
+        k = L // 32
+        q = np.clip(np.round(batch["acc"][:, : k * 32] / scale), -32767, 32767).astype(np.int64)
+        q = q.reshape(nb * k, 32, 3)
+        t_first = (batch["t0"][:, None] + np.arange(k)[None, :] * 32 / rate).reshape(-1)
+        w.add_data("sensor_accel_fifo", {
+            "timestamp": us(t_first + 32 / rate), "timestamp_sample": us(t_first + 31 / rate),
+            "device_id": 1, "dt": 1e6 / rate, "scale": scale, "samples": 32,
+            "x": q[..., 0], "y": q[..., 1], "z": q[..., 2],
+        })  # fmt: skip
     if cfg.esc_telemetry:
         # PX4 esc_status: iç içe esc_report[8] dizisi; pyulog bunu "esc[k].alan" adlarıyla düzleştirir
         from fla.sim.flight import esc_series

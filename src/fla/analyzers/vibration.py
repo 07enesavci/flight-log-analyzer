@@ -190,7 +190,12 @@ class VibrationAnalyzer(BaseAnalyzer):
                     continue
                 pk = peak_in_spectrum(sp[0], sp[1], fmin, sp[2] / 2 * 0.98)
                 if pk and (best is None or pk["amplitude"] > best[1]["amplitude"]):
-                    best, source, fs = (col, pk), "batch sampler (ISBD) ivme verisinin", sp[2]
+                    src_name = (
+                        "yüksek hızlı IMU FIFO (sensor_accel_fifo) ivme verisinin"
+                        if log.autopilot == "px4"
+                        else "batch sampler (ISBD) ivme verisinin"
+                    )
+                    best, source, fs = (col, pk), src_name, sp[2]
         # 2) IMU mesajı: yalnızca kayıt hızı yeterliyse (Nyquist > fft_min_freq_hz)
         if best is None:
             imu = airborne_part(log.imu, log, cfg, fallback_all=False)
@@ -278,7 +283,7 @@ class VibrationAnalyzer(BaseAnalyzer):
                     "fft_peak_ratio": pk["ratio"],
                     "fft_peak_amp": pk["amplitude"],
                     "fft_sample_rate_hz": fs,
-                    "fft_source": "batch" if source.startswith("batch") else "imu",
+                    "fft_source": "imu" if source.startswith("Ham") else "batch",
                     **(
                         {"motor_rot_hz": harm["rot_hz"], "motor_harmonic": harm["harmonic"]}
                         if harm is not None

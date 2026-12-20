@@ -124,8 +124,7 @@ SCENARIOS: list[Scenario] = [
     Scenario(21, "vibration_batch", "Pervane dengesizliği (batch sampler FFT)", lambda s: _hover(
         s, imu_rate=25.0, batch_rate=1000.0,
         faults=[Fault("vibration", t_start=15.0, magnitude=38.0, params={"freq_hz": 87.0})]),
-        expected={"VIB_HIGH_Z", "VIB_FFT_PEAK"}, forbidden={"VIB_CLIPPING", "GPS_FIX_LOST", "BAT_LOW_CELL"},
-        ardupilot_only={"VIB_FFT_PEAK"}),
+        expected={"VIB_HIGH_Z", "VIB_FFT_PEAK"}, forbidden={"VIB_CLIPPING", "GPS_FIX_LOST", "BAT_LOW_CELL"}),
     Scenario(22, "aged_battery", "Yaşlı batarya (yüksek iç direnç)", lambda s: _square(s, cell_res_ohm=0.02),
              expected={"BAT_SAG"}, forbidden={"GPS_FIX_LOST", "VIB_HIGH_Z", "MOT_IMBALANCE"}),
     Scenario(23, "esc_overheat", "ESC aşırı ısınması", lambda s: _hover(
@@ -137,8 +136,7 @@ SCENARIOS: list[Scenario] = [
     Scenario(25, "prop_imbalance", "Pervane dengesizliği (RPM harmoniği, ESC telemetrili)", lambda s: _hover(
         s, imu_rate=25, batch_rate=1000, esc_telemetry=True,
         faults=[Fault("vibration", t_start=12.0, magnitude=36.0, params={"harmonic": 2})]),
-        expected={"VIB_HIGH_Z", "VIB_FFT_PEAK"}, forbidden={"ESC_RPM_IMBALANCE", "GPS_FIX_LOST"},
-        ardupilot_only={"VIB_FFT_PEAK"}),
+        expected={"VIB_HIGH_Z", "VIB_FFT_PEAK"}, forbidden={"ESC_RPM_IMBALANCE", "GPS_FIX_LOST"}),
 ]  # fmt: skip
 
 SCENARIOS_BY_NAME = {s.name: s for s in SCENARIOS}

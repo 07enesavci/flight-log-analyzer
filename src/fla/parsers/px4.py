@@ -7,6 +7,7 @@ için birden fazla aday denenir (ör. ``vehicle_gps_position`` / ``sensor_gps``,
 
 from __future__ import annotations
 
+import itertools
 import logging
 import re
 from pathlib import Path
@@ -25,12 +26,69 @@ TOPICS = [
     "actuator_outputs", "sensor_combined", "vehicle_magnetometer", "sensor_mag", "estimator_status",
     "estimator_innovation_test_ratios", "system_power", "vehicle_status", "vehicle_air_data", "input_rc",
     "vehicle_imu_status", "vehicle_local_position", "failsafe_flags", "vehicle_land_detected", "mission",
-    "esc_status",
+    "esc_status", "sensor_accel_fifo",
 ]  # fmt: skip
 
 
 class PX4ParseError(ValueError):
     pass
+
+
+def _px4_accel_fifo(tp: Any, t0: int, batch_len: int = 1024, max_batches: int = 600) -> pd.DataFrame | None:
+    """``sensor_accel_fifo`` (yüksek hızlı ham ivme) → ArduPilot batch sampler ile aynı ``imu_batch`` tablosu.
+
+    Her mesaj ``samples`` (≤32) örnek taşır; son örneğin zamanı ``timestamp_sample``, aralık ``dt`` µs.
+    Kesintisiz örnek dizileri ``batch_len`` uzunluğunda parçalara bölünür; zaman boşluğu bir parçayı keser.
+    """
+    _, ff = tp.get("sensor_accel_fifo")
+    if ff is None or "dt" not in ff or "x[0]" not in ff:
+        return None
+    n = len(ff["timestamp"])
+    if n < 8:
+        return None
+    samples = np.asarray(ff.get("samples", np.full(n, 32)), dtype=np.int64)
+    dt = np.asarray(ff["dt"], dtype=np.float64)  # µs
+    scale = np.asarray(ff.get("scale", np.ones(n)), dtype=np.float64)
+    ts = np.asarray(ff.get("timestamp_sample", ff["timestamp"]), dtype=np.float64)
+    width = sum(1 for k in ff if k.startswith("x["))
+    ok = (samples > 0) & (samples <= width) & (dt > 0) & np.isfinite(dt)
+    if not ok.any():
+        return None
+    rate_all = 1e6 / dt
+    rate = float(np.median(rate_all[ok]))
+    ok &= np.abs(rate_all / rate - 1) < 0.05  # farklı örnekleme hızındaki mesajları at
+    cols = {}
+    for ax in "xyz":
+        cols[ax] = np.column_stack([np.asarray(ff[f"{ax}[{i}]"], dtype=np.float64) for i in range(width)])
+    xs, ys, zs, tt = [], [], [], []
+    for i in np.flatnonzero(ok):
+        m = int(samples[i])
+        # örnek zamanları: son örnek timestamp_sample'da, öncekiler dt aralıkla geriye
+        tt.append((ts[i] - t0) / 1e6 - (m - 1 - np.arange(m)) * dt[i] / 1e6)
+        xs.append(cols["x"][i, :m] * scale[i])
+        ys.append(cols["y"][i, :m] * scale[i])
+        zs.append(cols["z"][i, :m] * scale[i])
+    t = np.concatenate(tt)
+    acc = np.column_stack([np.concatenate(xs), np.concatenate(ys), np.concatenate(zs)])
+    # kesintisiz parçalar (boşluk > 1.5 örnek aralığı) → batch_len'lik batch'ler
+    gap = np.flatnonzero(np.diff(t) > 1.5 / rate) + 1
+    bounds = np.concatenate([[0], gap, [len(t)]])
+    starts = [
+        s
+        for a, b in itertools.pairwise(bounds)
+        for s in range(a, b - batch_len + 1, batch_len)
+    ]
+    if not starts:
+        return None
+    if len(starts) > max_batches:
+        starts = [starts[j] for j in np.linspace(0, len(starts) - 1, max_batches).round().astype(int)]
+    idx = (np.asarray(starts)[:, None] + np.arange(batch_len)[None, :]).reshape(-1)
+    return pd.DataFrame(
+        {"batch": np.repeat(np.arange(len(starts), dtype=np.int32), batch_len),
+         "acc_x": acc[idx, 0].astype(np.float32), "acc_y": acc[idx, 1].astype(np.float32),
+         "acc_z": acc[idx, 2].astype(np.float32), "rate": np.float32(rate)},
+        index=pd.Index(t[idx], name="t"),
+    )  # fmt: skip
 
 
 _ESC_FIELD = re.compile(r"^esc\[(\d+)\]\.esc_(rpm|voltage|current|temperature)$")
@@ -276,6 +334,7 @@ def parse_px4(path: str | Path, keep_raw: bool = False) -> FlightLog:
             flight.vibration = vib
 
     flight.esc = _px4_esc(tp, t0)
+    flight.imu_batch = _px4_accel_fifo(tp, t0)
 
     # ---------------------------------------------------------------- pusula
     mags = []

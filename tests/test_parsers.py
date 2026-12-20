@@ -341,3 +341,19 @@ def test_esc_absent_and_bad_columns(tmp_path: Path) -> None:
 
     no_inst = pd.DataFrame({"TimeUS": [1_000_000, 1_100_000], "RPM": [1.0, 2.0]})
     assert _esc({"ESC": no_inst}, 0.0) is None  # type: ignore[arg-type]
+
+
+def test_px4_accel_fifo_matches_simulation(tmp_path: Path) -> None:
+    from fla.sim.scenarios import get_scenario
+    from fla.sim.ulog_writer import write_ulg
+
+    sc = get_scenario("vibration_batch")
+    sim = sc.simulate(0)
+    p = tmp_path / "fifo.ulg"
+    write_ulg(sim, str(p))
+    b = load_log(p, use_cache=False).imu_batch
+    ref = sim.meta["batch"]["acc"]
+    assert b is not None and b["batch"].nunique() == len(ref) and float(b["rate"].iloc[0]) == 1000.0
+    first = b[b["batch"] == 0]
+    np.testing.assert_allclose(first["acc_z"].to_numpy(), ref[0, :1024, 2], atol=0.5 / 208 + 1e-4)
+    assert np.allclose(np.diff(first.index.to_numpy()), 1e-3, atol=1e-6)  # örnekler 1 ms aralıklı

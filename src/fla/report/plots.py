@@ -214,7 +214,7 @@ def plot_imu_fft(log: FlightLog, findings: list[Finding], cfg: dict[str, Any]) -
         batch_spectrum(batch, "acc_z", scaling="density") if batch is not None and len(batch) >= 256 else None
     )
     if sp_z is not None and sp_z[2] >= 40:
-        fs, src = sp_z[2], "batch sampler"
+        fs, src = sp_z[2], ("IMU FIFO" if log.autopilot == "px4" else "batch sampler")
         for i, col in enumerate(("acc_x", "acc_y", "acc_z")):
             sp = sp_z if col == "acc_z" else batch_spectrum(batch, col, scaling="density")
             if sp is not None:
