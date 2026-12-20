@@ -650,10 +650,16 @@ def web(
     """Web arayüzünü (Streamlit) başlatır."""
     import subprocess
 
+    if getattr(sys, "frozen", False):  # PyInstaller paketi (Python gerektirmeyen sürüm)
+        err.print(
+            "[yellow]Web arayüzü Python gerektirmeyen paket sürümünde yok.[/] Raporlar için [bold]fla analyze LOG --open[/] "
+            'kullanın; web arayüzü için Python ile kurun: pip install -e ".\\[web]"'
+        )
+        raise typer.Exit(1)
     try:
         import streamlit  # noqa: F401
     except ImportError as exc:
-        err.print('[red]Streamlit kurulu değil:[/] pip install "flight-log-analyzer[web]"')
+        err.print('[red]Streamlit kurulu değil:[/] pip install -e ".\\[web]"')
         raise typer.Exit(1) from exc
     app_path = Path(__file__).parent / "web" / "streamlit_app.py"
     console.print(f"Web arayüzü: [bold]http://{host}:{port}[/]  (durdurmak için Ctrl+C)")
@@ -673,7 +679,7 @@ def api(
     try:
         import uvicorn
     except ImportError as exc:
-        err.print('[red]FastAPI/uvicorn kurulu değil:[/] pip install "flight-log-analyzer[api]"')
+        err.print('[red]FastAPI/uvicorn kurulu değil:[/] pip install -e ".\\[api]"')
         raise typer.Exit(1) from exc
     console.print(f"API: [bold]http://{host}:{port}/docs[/]")
     uvicorn.run("fla.web.api.app:app", host=host, port=port)

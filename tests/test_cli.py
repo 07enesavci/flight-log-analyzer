@@ -155,3 +155,11 @@ def test_ask_without_llm(bin_logs: dict[str, Path]) -> None:
 def test_analyze_llm_fallback(bin_logs: dict[str, Path]) -> None:
     r = run("analyze", str(bin_logs["normal_hover"]), "--llm", "--no-report")
     assert r.exit_code == 0 and "şablon" in r.output
+
+
+def test_web_in_frozen_package(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import sys
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    r = runner.invoke(app, ["web"])
+    assert r.exit_code == 1 and "paket sürümünde yok" in r.output and ".[web]" in r.output

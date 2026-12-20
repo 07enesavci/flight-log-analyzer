@@ -49,7 +49,22 @@ uv venv && uv pip install -e ".[all]"
 
 LLM özelliği ek Python paketi gerektirmez. Yerel bir LLM sunucusu yeterlidir (aşağıya bakın).
 
-## 3. Docker
+## 3. Python'suz paket (Windows / Linux)
+
+Python kurmak istemeyen kullanıcılar için GitHub'daki [Releases](https://github.com/07enesavci/flight-log-analyzer/releases)
+sayfasında hazır paketler bulunur: `fla-<sürüm>-windows-amd64.zip` ve `fla-<sürüm>-linux-x86_64.zip`.
+
+1. Zip dosyasını indirip bir klasöre açın.
+2. Komut satırında `fla\fla.exe` (Linux'ta `fla/fla`) çalıştırın: `fla\fla.exe demo`, `fla\fla.exe analyze ucus.bin --open`.
+3. İsterseniz `fla` klasörünü PATH'e ekleyin.
+
+Pakette komut satırı, HTML/PDF/JSON raporları, ML ve yerel LLM istemcisi vardır. Web arayüzü (Streamlit),
+REST API ve LSTM modeli yoktur; bunlar için Python ile kurun. İlk açılış, Windows Defender dosyaları bir kez
+taradığı için birkaç dakika sürebilir; sonraki açılışlar ~1 saniyedir.
+
+Paketi kendiniz üretmek için: `pip install pyinstaller` ve `python packaging/build_exe.py`.
+
+## 4. Docker
 
 ```bash
 docker build -t fla .
@@ -60,7 +75,7 @@ docker run --rm -p 8000:8000 fla fla api --host 0.0.0.0    # REST API → http:/
 
 Windows PowerShell'de `$PWD` yerine `${PWD}` kullanın.
 
-## 4. Yerel LLM (isteğe bağlı)
+## 5. Yerel LLM (isteğe bağlı)
 
 Türkçe yapay zekâ özeti ve `fla ask` için yerel bir dil modeli gerekir. Verileriniz bilgisayarınızdan çıkmaz.
 
@@ -91,7 +106,7 @@ export FLA_LLM_BACKEND=openai FLA_LLM_URL=http://localhost:1234/v1
 $env:FLA_LLM_BACKEND="openai"; $env:FLA_LLM_URL="http://localhost:1234/v1"
 ```
 
-## 5. Ortam değişkenleri
+## 6. Ortam değişkenleri
 
 | Değişken | Açıklama |
 |---|---|

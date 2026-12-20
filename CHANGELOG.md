@@ -14,7 +14,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [Se
 - **LLM:** Ollama ve OpenAI uyumlu yerel sunucular, hibrit RAG (TF-IDF + isteğe bağlı bge-m3/nomic gömme), uydurma sayı kontrolü, `fla ask`.
 - **Sürü analizi:** GPS zamanıyla senkronizasyon, mesafe matrisi, ayrılma ihlali, formasyon hatası, filo raporu.
 - **Raporlar:** tek dosyalık çevrimdışı HTML (bulguya tıkla → grafik yakınlaştır), PDF, JSON, folium haritası, 3B uçuş yolu; sürü raporunda animasyonlu tekrar.
-- **Arayüzler:** typer/rich CLI, Streamlit web arayüzü, FastAPI REST servisi, Docker.
+- **Arayüzler:** typer/rich CLI, Streamlit web arayüzü, FastAPI REST servisi, Docker, Python gerektirmeyen Windows/Linux paketi (PyInstaller, `packaging/build_exe.py`).
 - **Öncesi/sonrası karşılaştırma** (`fla compare`).
 - **Uçuş simülatörü:** 25 etiketli arıza senaryosu (ArduPilot batch sampler dahil), DataFlash ve ULog yazıcıları, `fla demo`, `fla dataset`.
 - Araç profilleri (`small`, `large`, `liion`), YAML eşik dosyası.

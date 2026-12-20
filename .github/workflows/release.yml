@@ -1,0 +1,51 @@
+name: Sürüm paketleri
+
+# v* etiketi push edilince Windows ve Linux için Python gerektirmeyen paketler oluşturulur
+# ve GitHub sürümüne (release) eklenir.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Kurulum
+        run: |
+          python -m pip install --upgrade pip
+          pip install . pyinstaller
+      - name: Paketle
+        run: python packaging/build_exe.py
+      - name: Duman testi
+        shell: bash
+        run: |
+          exe=dist/fla/fla; [ -f dist/fla/fla.exe ] && exe=dist/fla/fla.exe
+          "$exe" --version
+          "$exe" demo smoke -s high_vibration
+          "$exe" analyze smoke/03_high_vibration.bin -o smoke_out --pdf
+          ls smoke_out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fla-${{ matrix.os }}
+          path: dist/*.zip
+      - name: Sürüme ekle
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file CHANGELOG.md
+          gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber

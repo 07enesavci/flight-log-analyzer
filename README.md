@@ -34,7 +34,9 @@ fla demo                                    # örnek loglar üretir ve analiz ed
 fla analyze ucus.bin --open                 # kendi logunuz: terminal özeti + HTML rapor
 ```
 
-Paket henüz PyPI'da yayımlanmadı; kaynak koddan kurulur.
+Paket henüz PyPI'da yayımlanmadı; kaynak koddan kurulur. Python kurmak istemiyorsanız
+[Releases](https://github.com/07enesavci/flight-log-analyzer/releases) sayfasındaki Windows/Linux zip
+paketini indirip `fla\fla.exe demo` ile başlayabilirsiniz.
 
 Web arayüzü için `fla web` yazın, tarayıcıda http://localhost:8501 açılır.
 
