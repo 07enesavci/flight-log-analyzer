@@ -22,6 +22,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [Se
   `.tlog` kaydı.
 - **`fla tlog`:** telemetri logu (.tlog) güvenlik denetimi. MAVLink imzalama (imzasız / karışık akış), MAVLink1,
   bilinmeyen kaynaktan komut, birden fazla GCS, kritik komutlar ve telemetri üzerinden parametre değişiklikleri.
+- Web arayüzü ve REST API (`POST /tlog`) `.tlog` dosyalarını kabul eder ve telemetri denetimini gösterir.
 - **`link_security` modülü:** uçuş logu parametrelerinden imzalama ve MAVLink sürümü yapılandırması
   (PX4 `MAV_SIGN_CFG`, `MAV_PROTO_VER`; ArduPilot `SERIALn_PROTOCOL`).
 

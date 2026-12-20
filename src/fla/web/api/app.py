@@ -36,15 +36,16 @@ app = FastAPI(
 
 
 @contextmanager
-def _saved(files: list[UploadFile]) -> Iterator[list[str]]:
+def _saved(files: list[UploadFile], allowed: set[str] | None = None) -> Iterator[list[str]]:
+    allowed = allowed or ALLOWED
     d = tempfile.mkdtemp(prefix="fla_api_")
     try:
         paths = []
         for i, f in enumerate(files):
             name = Path(f.filename or f"log{i}.bin").name
-            if Path(name).suffix.lower() not in ALLOWED:
+            if Path(name).suffix.lower() not in allowed:
                 raise HTTPException(
-                    415, f"Desteklenmeyen dosya türü: {name} (izinli: {', '.join(sorted(ALLOWED))})"
+                    415, f"Desteklenmeyen dosya türü: {name} (izinli: {', '.join(sorted(allowed))})"
                 )
             p = Path(d) / f"{i}_{name}"
             size = 0
@@ -120,6 +121,17 @@ def report(
         return HTMLResponse(
             render_html(res), headers={"Content-Disposition": f'inline; filename="{stem}_rapor.html"'}
         )
+
+
+@app.post("/tlog")
+def tlog(file: Annotated[UploadFile, File(description="Telemetri logu (.tlog)")]) -> dict[str, Any]:
+    """Telemetri logu güvenlik denetimi: MAVLink imzalama, MAVLink1, komut kaynakları."""
+    from fla.security.tlog_audit import audit_tlog
+
+    with _saved([file], allowed={".tlog"}) as paths:
+        d = audit_tlog(paths[0]).to_dict()
+        d["path"] = file.filename
+        return d
 
 
 @app.post("/swarm")

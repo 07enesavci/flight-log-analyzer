@@ -176,4 +176,7 @@ print(log.vibration.describe())
 fla api        # http://127.0.0.1:8000/docs
 curl -F "file=@ucus.bin" "http://127.0.0.1:8000/analyze?ml=false"
 curl -F "file=@ucus.bin" "http://127.0.0.1:8000/report?format=pdf" -o rapor.pdf
+curl -F "file=@ucus.tlog" "http://127.0.0.1:8000/tlog"          # telemetri güvenlik denetimi
 ```
+
+Web arayüzüne (`fla web`) `.tlog` yüklerseniz aynı denetim bir sayfada gösterilir.

@@ -364,14 +364,51 @@ def page_multi(paths: list[str], names: list[str], profile: str | None) -> None:
             st.dataframe(pd.DataFrame(cmp["param_diff"]), hide_index=True)
 
 
+def page_tlog(path: str, name: str) -> None:
+    """Telemetri logu (.tlog) güvenlik denetimi sayfası."""
+    from fla.security.tlog_audit import audit_tlog
+
+    st.header(f"🛡️ Telemetri denetimi: {name}")
+    with st.spinner("MAVLink paketleri okunuyor..."):
+        a = audit_tlog(path)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Paket", f"{a.packets:,}".replace(",", "."))
+    c2.metric("Süre", f"{a.duration_s / 60:.1f} dk")
+    c3.metric("MAVLink2", f"%{100 * a.mavlink2 / max(a.packets, 1):.0f}")
+    c4.metric("İmzalı", f"%{100 * a.signed_fraction:.0f}")
+    st.caption(
+        "Araçlar: " + (", ".join(f"{k} ({v})" for k, v in sorted(a.vehicles.items())) or "-")
+        + " · GCS: " + (", ".join(map(str, sorted(a.gcs))) or "-")
+    )  # fmt: skip
+    if not a.findings:
+        st.success("Bağlantı güvenliği sorunu bulunmadı.")
+    for f in a.findings:
+        box = {"critical": st.error, "warning": st.warning}.get(f.severity.value, st.info)
+        box(f"**{f.title}** ({f.code})\n\n{f.description}\n\n→ {f.recommendation}")
+    st.subheader("Paket kaynakları (sysid/compid)")
+    st.dataframe(
+        [{"Kaynak": k, "Paket": v["packets"], "İmzalı": v["signed"], "MAVLink1": v["mavlink1"],
+          "En sık mesajlar": ", ".join(list(v["types"])[:5])} for k, v in a.sources.items()],
+        use_container_width=True, hide_index=True,
+    )  # fmt: skip
+    if a.commands:
+        st.subheader(f"Araca gönderilen komutlar ({len(a.commands)})")
+        st.dataframe(
+            [{"Zaman (s)": x["t"], "Kaynak": x["source"], "Hedef": x["target"], "Komut": x["what"],
+              "İmzalı": "evet" if x["signed"] else "hayır"} for x in a.commands],
+            use_container_width=True, hide_index=True,
+        )  # fmt: skip
+
+
 def main() -> None:
     from fla.sim.scenarios import SCENARIOS
 
     with st.sidebar:
         st.title("🛩️ Uçuş Log Analizcisi")
         st.caption(f"ArduPilot .bin/.log · PX4 .ulg · v{__version__}")
-        files = st.file_uploader("Log dosyası yükleyin (birden fazla seçilebilir)", type=["bin", "ulg", "log"],
-                                 accept_multiple_files=True)  # fmt: skip
+        files = st.file_uploader("Log dosyası yükleyin (birden fazla seçilebilir)", type=["bin", "ulg", "log", "tlog"],
+                                 accept_multiple_files=True,
+                                 help=".tlog (yer istasyonu telemetri kaydı) yüklenirse bağlantı güvenliği denetlenir.")  # fmt: skip
         demo = st.selectbox("…veya örnek log deneyin", ["—"] + [s.name for s in SCENARIOS],
                             format_func=lambda n: n if n == "—" else
                             next(f"{s.id}. {s.title_tr}" for s in SCENARIOS if s.name == n))  # fmt: skip
@@ -393,8 +430,14 @@ def main() -> None:
     paths: list[str] = []
     names: list[str] = []
     for f in files or []:
-        paths.append(str(_save_upload(f.name, f.getvalue())))
+        p = _save_upload(f.name, f.getvalue())
+        if p.suffix.lower() == ".tlog":
+            page_tlog(str(p), f.name)
+            continue
+        paths.append(str(p))
         names.append(f.name)
+    if not paths and any(f.name.lower().endswith(".tlog") for f in files or []):
+        return
     if not paths and demo != "—":
         with st.spinner("Örnek log üretiliyor..."):
             paths, names = [_demo_log(demo)], [f"{demo}.bin (örnek)"]

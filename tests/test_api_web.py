@@ -94,3 +94,40 @@ def test_streamlit_new_scenarios_and_time_slider() -> None:
     # zaman aralığını daralt: 3B ve spektrum grafikleri bozulmamalı
     at.slider[0].set_value((10.0, 40.0)).run()
     assert not at.exception
+
+
+def test_tlog_endpoint(client, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    from fla.sim.tlog_writer import TlogWriter
+
+    w = TlogWriter()
+    for i in range(5):
+        w.heartbeat(i, sysid=1, mav_type=2)
+        w.heartbeat(i + 0.5, sysid=255, compid=190, mav_type=6)
+    w.add(3.0, "command_long", sysid=66, target_system=1, command=400)
+    p = w.save(tmp_path / "u.tlog")
+    r = client.post("/tlog", files={"file": ("u.tlog", p.read_bytes())})
+    assert r.status_code == 200
+    codes = {f["code"] for f in r.json()["findings"]}
+    assert {"SEC_TLOG_UNSIGNED", "SEC_TLOG_UNKNOWN_SOURCE"} <= codes and r.json()["path"] == "u.tlog"
+    assert client.post("/tlog", files={"file": ("a.bin", b"x")}).status_code == 415
+    assert client.post("/analyze", files={"file": ("u.tlog", b"x")}).status_code == 415
+
+
+def test_streamlit_tlog_page(tmp_path: Path) -> None:
+    from streamlit.testing.v1 import AppTest
+
+    from fla.sim.tlog_writer import TlogWriter
+
+    w = TlogWriter()
+    for i in range(5):
+        w.heartbeat(i, sysid=1, mav_type=2)
+        w.heartbeat(i + 0.5, sysid=255, compid=190, mav_type=6)
+    w.add(3.0, "set_mode", sysid=255, compid=190, target_system=1, custom_mode=6)
+    p = w.save(tmp_path / "u.tlog")
+    script = f"from fla.web import streamlit_app as app\napp.page_tlog({str(p)!r}, 'u.tlog')\n"
+    at = AppTest.from_string(script, default_timeout=120)
+    at.run()
+    assert not at.exception
+    assert any("Telemetri denetimi" in h.value for h in at.header)
+    assert any("imzalama" in w_.value for w_ in at.warning)
+    assert len(at.dataframe) == 2  # kaynaklar + komutlar
