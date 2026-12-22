@@ -9,7 +9,7 @@ Hızlı kullanım::
 
 from __future__ import annotations
 
-__version__ = "0.4.0"
+__version__ = "1.0.0"
 
 from fla.models import AnalysisResult, Finding, FlightLog, Severity
 

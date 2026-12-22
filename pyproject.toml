@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "flight-log-analyzer"
-version = "0.4.0"
+version = "1.0.0"
 description = "İHA uçuş loglarını (ArduPilot .bin, PX4 .ulg) okuyup otomatik teşhis koyan, Türkçe açıklayan analiz aracı."
 readme = "README.md"
 license = "MIT"
