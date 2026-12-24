@@ -419,6 +419,23 @@ def test_streams_are_requested_only_on_demand(tmp_path: Path) -> None:
     assert got == [] and "voltage" not in mon.state
 
 
+def test_replay_survives_a_damaged_clock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows 3000 yılından sonrasını yerel saate çeviremez; kayıttaki bozuk bir zaman damgası izlemeyi durdurmamalı."""
+    real = time.localtime
+
+    def windows_localtime(t: float | None = None) -> time.struct_time:
+        if t is not None and t > 32_536_850_399:
+            raise OSError(22, "Invalid argument")
+        return real(t)
+
+    monkeypatch.setattr(time, "localtime", windows_localtime)
+    w = TlogWriter()
+    for t in (0, 1, 2, 1e12, 4):
+        w.heartbeat(t, sysid=1, mav_type=2, base_mode=ARMED)
+    res = CliRunner().invoke(app, ["live", str(w.save(tmp_path / "saat.tlog"))])
+    assert "5 paket işlendi" in res.output, res.output[-300:]
+
+
 def test_cli_live_request_needs_a_live_link(tmp_path: Path) -> None:
     p = _flight(tmp_path / "ok.tlog")
     res = CliRunner().invoke(app, ["live", str(p), "--request-hz", "4"])

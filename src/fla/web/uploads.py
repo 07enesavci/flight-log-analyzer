@@ -9,12 +9,15 @@ from urllib.parse import quote
 
 
 def clean_name(name: str | None, default: str = "log.bin") -> str:
-    """Dosya sistemine güvenle yazılabilen ad: klasörsüz, denetim karakteri yok, 255 bayt sınırına sığar."""
+    """Dosya sistemine güvenle yazılabilen ad: klasörsüz, denetim karakteri yok ve kısa.
+
+    Windows'ta yolun tamamı varsayılan olarak 259 karakterle sınırlıdır; geçici klasöre de yer kalmalı.
+    """
     base = re.split(r"[\\/]", name or "")[-1]
     base = "".join(c for c in base if c.isprintable())
     base = re.sub(r'[<>:"|?*]', "_", base).strip(" .") or default
     p = PurePosixPath(base)
-    return p.stem.encode()[:200].decode(errors="ignore") + p.suffix[:20]
+    return p.stem.encode()[:120].decode(errors="ignore") + p.suffix[:20]
 
 
 def content_disposition(kind: str, filename: str) -> str:

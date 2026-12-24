@@ -2,7 +2,7 @@
 
 **İHA uçuş loglarını (ArduPilot `.bin/.log`, PX4 `.ulg`) otomatik analiz eden, sorunları Türkçe açıklayan ve ne yapmanız gerektiğini söyleyen açık kaynak araç.**
 
-![Python](https://img.shields.io/badge/python-3.11%2B-blue) ![Lisans](https://img.shields.io/badge/lisans-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey) ![Testler](https://img.shields.io/badge/testler-721%20ge%C3%A7ti-brightgreen) ![Kapsam](https://img.shields.io/badge/kapsam-%2593-brightgreen)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue) ![Lisans](https://img.shields.io/badge/lisans-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey) ![Testler](https://img.shields.io/badge/testler-723%20ge%C3%A7ti-brightgreen) ![Kapsam](https://img.shields.io/badge/kapsam-%2593-brightgreen)
 
 Mission Planner veya Flight Review ile log incelemek, hangi grafiğe neden bakılacağını bilmeyi gerektirir. `fla` bu bilgiyi koda döker. Logu verirsiniz, size bir **sağlık skoru**, **önem sırasına dizilmiş bulgular**, her bulgu için **ne yapmalı** önerisi, grafikler, harita ve **siber güvenlik değerlendirmesi** verir.
 

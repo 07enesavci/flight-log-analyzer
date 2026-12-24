@@ -164,6 +164,14 @@ def test_report_with_unusual_file_names(client, bin_logs: dict[str, Path], name:
         )  # raporda sunucudaki geçici ad değil, kullanıcının dosyası
 
 
+def test_long_upload_names_fit_windows_paths() -> None:
+    """Windows'ta yolun tamamı varsayılan olarak 259 karakterle sınırlıdır; geçici klasör bunun 100 kadarını kullanabilir."""
+    from fla.web.uploads import clean_name
+
+    for name in ("ad" * 200 + ".bin", "ş" * 300 + ".ulg"):
+        assert len(clean_name(name)) <= 150 and clean_name(name).endswith(name[-4:])
+
+
 def test_unreadable_uploads_are_client_errors(
     client,  # type: ignore[no-untyped-def]
     bin_logs: dict[str, Path],

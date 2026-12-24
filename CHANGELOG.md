@@ -89,6 +89,8 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [Se
 - **PX4 mesajları:** parametre, telemetri, log ve görev planı modüllerinin hata kayıtları skoru düşürmüyor.
 - **Bozuk loglar:** alan adı bozulmuş tek bir mesaj bütün logu okunamaz yapmıyor; imkânsız GPS saati yok sayılıyor.
   Ayrıştırıcının öngörmediği bir bozulma her arayüzde açıklamalı hata veriyor (API'de 500 yerine 422).
+- **Windows:** çok uzun adlı bir dosya yüklemek ve `fla live` ile zaman damgası bozuk bir kaydı oynatmak artık hata
+  vermiyor.
 
 ### Düzeltildi (raporların ve web arayüzünün gözle incelenmesi)
 - **Bulgu zamanı** olayın kendi anıdır. Önceden çarpma, failsafe, ani tutum değişimi, GPS sıçraması ve güvenlik

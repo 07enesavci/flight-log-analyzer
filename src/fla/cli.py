@@ -801,7 +801,8 @@ def _live_panel(mon: Any, connection: str) -> Any:
         at.add_column(col)
     for a in mon.alerts[-8:][::-1]:
         color = {"critical": "red", "warning": "yellow"}.get(a.severity.value, "cyan")
-        at.add_row(time.strftime("%H:%M:%S", time.localtime(a.t)) if a.t > 1e9 else f"{a.t:.0f}",
+        is_clock = 1e9 < a.t < 1e10  # bozuk zaman damgası saate çevrilmez: Windows'ta OSError verir
+        at.add_row(time.strftime("%H:%M:%S", time.localtime(a.t)) if is_clock else f"{a.t:.0f}",
                    f"[{color}]{a.severity.value}[/]", escape(a.message))  # fmt: skip
     return Panel(Group(t, at), title="fla live — canlı telemetri (Ctrl+C ile çık)", expand=False)
 
