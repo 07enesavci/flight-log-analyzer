@@ -45,7 +45,7 @@ uv venv && uv pip install -e ".[all]"
 | `pip install -e ".[api]"` | + FastAPI REST servisi |
 | `pip install -e ".[deep]"` | + PyTorch (LSTM autoencoder) |
 | `pip install -e ".[all]"` | Hepsi (PyTorch hariç) |
-| `pip install "flight-log-analyzer[dev]"` | Geliştirici araçları (pytest, ruff, mypy) |
+| `pip install -e ".[all,dev]"` | + Geliştirici araçları (pytest, ruff, mypy, pre-commit) |
 
 LLM özelliği ek Python paketi gerektirmez. Yerel bir LLM sunucusu yeterlidir (aşağıya bakın).
 
@@ -112,6 +112,7 @@ $env:FLA_LLM_BACKEND="openai"; $env:FLA_LLM_URL="http://localhost:1234/v1"
 |---|---|
 | `FLA_CONFIG` | Varsayılan eşik dosyası yolu |
 | `FLA_CACHE_DIR` | Parquet önbellek klasörü (varsayılan: Windows `%LOCALAPPDATA%\fla\cache`, Linux `~/.cache/fla`) |
+| `FLA_CACHE_MAX_MB` | Önbellek sınırı (varsayılan 2048 MB; `0` = sınırsız). Aşılınca en uzun süredir açılmayan logların kaydı silinir |
 | `FLA_MODEL_DIR` | ML model klasörü |
 | `FLA_LLM_BACKEND`, `FLA_LLM_URL`, `FLA_LLM_MODEL`, `FLA_LLM_TIMEOUT` | LLM ayarları |
 | `FLA_RAG_DIR` | LLM'e verilecek ek bilgi notları (`.md`) klasörü |

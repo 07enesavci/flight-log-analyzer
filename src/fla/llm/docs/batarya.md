@@ -9,6 +9,12 @@ Gaz artışında voltajın orantısız düşmesi bataryanın iç direncinin yük
 ## Akım sensörü yok (BAT_NO_CURRENT)
 Akım verisi sıfır veya sabitse güç modülü yanlış yapılandırılmıştır (ArduPilot: BATT_MONITOR, BATT_AMP_PERVLT; PX4: BAT1_A_PER_V). Akım ölçülmeden tüketilen mAh ve kalan süre tahmin edilemez; batarya failsafe'i yalnızca voltaja dayanır.
 
+## Boşta kalan voltaj girişi (BAT_SENSOR_NOISE)
+Voltaj değeri örnekten örneğe birkaç volt sıçrıyorsa okunan değer bataryadan gelmiyordur: güç modülü bağlı değildir veya otopilot yanlış girişi okuyordur (ArduPilot: BATT_MONITOR, BATT_VOLT_PIN; PX4: BAT1_SOURCE, BAT1_V_CHANNEL). Bu verilerle hücre voltajı, iç direnç ve kalan süre yorumlanamaz; batarya failsafe'i de güvenilir çalışmaz.
+
+## Ölçülmeyen voltaj (BAT_VOLTAGE_INVALID)
+Uçuş boyunca hücre başına 2 V'un altında okunan voltaj gerçek olamaz; araç bu voltajla uçamaz. Voltaj girişi bağlı değildir veya çarpanı ayarlanmamıştır (ArduPilot BATT_VOLT_MULT, PX4 BAT1_V_DIV). Paketi multimetreyle ölçüp çarpanı düzeltin. Bu logdan bataryanın durumu hakkında sonuç çıkarılamaz ve batarya failsafe'i de çalışmaz.
+
 ## Tüketim ve dayanıklılık (BAT_CONSUMPTION)
 Ortalama akım ve tüketilen mAh'ten, kapasitenin %80'i kullanılacak şekilde tahmini uçuş süresi hesaplanır. Bataryayı %20'nin altına boşaltmamak ömrünü uzatır.
 

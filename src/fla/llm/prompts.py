@@ -14,7 +14,7 @@ import json
 import re
 from typing import Any
 
-from fla.analyzers.util import fmt_time
+from fla.analyzers.util import fmt_span
 from fla.llm.rag import context_for
 
 SYSTEM_TR = (
@@ -33,7 +33,7 @@ SYSTEM_TR = (
 
 def result_context(result: Any, max_findings: int = 25) -> dict[str, Any]:
     s = result.summary or {}
-    keep = ("total_duration_s", "airborne_s", "max_alt_m", "distance_m", "max_dist_home_m", "max_speed_mps",
+    keep = ("total_duration_s", "airborne_s", "max_alt_m", "distance_m", "max_dist_from_home_m", "max_speed_mps",
             "battery_start_v", "battery_end_v", "battery_min_v", "consumed_mah", "flights")  # fmt: skip
     findings = []
     for f in result.findings[:max_findings]:
@@ -46,7 +46,7 @@ def result_context(result: Any, max_findings: int = 25) -> dict[str, Any]:
             "öneri": f.recommendation,
         }
         if f.t_start is not None:
-            d["zaman"] = fmt_time(f.t_start) + (f"–{fmt_time(f.t_end)}" if f.t_end is not None else "")
+            d["zaman"] = fmt_span(f.t_start, f.t_end)
         findings.append(d)
     return {
         "log": {

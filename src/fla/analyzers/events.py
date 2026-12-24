@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from fla.analyzers.base import BaseAnalyzer
+from fla.analyzers.sensors import faults_in_flight
 from fla.analyzers.util import airborne_intervals, altitude_series, fmt_time, throttle_series
 from fla.models import Finding, FlightLog, Severity
 
@@ -20,6 +21,40 @@ NOTABLE = [
     (re.compile(r"battery.*(low|critical)", re.I), "Batarya uyarısı"),
     (re.compile(r"(error|fail|unhealthy)", re.I), "Hata mesajı"),
 ]
+
+
+# PX4'ün "hata" seviyesinde yazdığı, aracın sağlığını göstermeyen yazılım kayıtları: parametre, telemetri ve log
+# modülleri, reddedilen görev planı, acil durdurma anahtarının kapatılması
+PX4_SOFTWARE = re.compile(
+    r"^\[(parameters|param|mavlink|logger|\w*dds_client|micrortps_client)\]"
+    r"|^\[navigator\] mission (check|update) failed|kill.?switch (off|disengaged)",
+    re.I,
+)
+# Hata kayıtlarının üç grubu: (önem, başlık, açıklama eki, öneri)
+ERROR_KINDS = {
+    "flight": (
+        Severity.WARNING,
+        "Otopilot hata kaydı",
+        "",
+        "İlgili alt sistemin bulgularına bakın; hata uçuş boyunca düzelmediyse donanımı kontrol edin.",
+    ),
+    "ground": (
+        Severity.INFO,
+        "Yerde otopilot hata kaydı",
+        "araç yerdeyken ",
+        "Her açılışta tekrarlanıyorsa ilgili sensörü veya ayarı kontrol edin.",
+    ),
+    "software": (
+        Severity.INFO,
+        "Otopilot yazılım kaydı",
+        "araç sağlığıyla ilgisi olmayan (parametre, telemetri, log, görev planı) ",
+        "Skoru etkilemez. Telemetri, görev veya ayar sorunu yaşadıysanız kayıtların saatleriyle karşılaştırın.",
+    ),
+}
+
+
+ERR_UNHEALTHY = 4  # ArduPilot ERR: birincil pusula veya barometre sağlıksız
+SENSOR_OF = {"COMPASS": "mag", "BARO": "baro"}
 
 
 class EventsAnalyzer(BaseAnalyzer):
@@ -46,7 +81,16 @@ class EventsAnalyzer(BaseAnalyzer):
             t0 = min(e["t"] for e in fs_events + fs_modes)
             air = airborne_intervals(log, cfg)
             in_air = [e for e in fs_events + fs_modes if any(a - 1.0 <= e["t"] <= b + 1.0 for a, b in air)]
-            if in_air:
+            advice = all(e.get("advisory") for e in in_air or fs_events + fs_modes)
+            if advice:
+                sev = Severity.WARNING if in_air else Severity.INFO
+                title = f"{'Uçuşta' if in_air else 'Yerde'} batarya uyarısı (failsafe eylemi yok)"
+                lead = "Otopilot yalnızca uyardı, aracı döndürmedi veya indirmedi: "
+                rec = (
+                    "Bataryayı daha erken değiştirin. Batarya azaldığında aracın kendiliğinden dönmesini veya "
+                    "inmesini istiyorsanız failsafe eylemini açın (PX4: COM_LOW_BAT_ACT)."
+                )
+            elif in_air:
                 sev, title, lead = (
                     Severity.CRITICAL,
                     "Failsafe tetiklendi",
@@ -71,10 +115,10 @@ class EventsAnalyzer(BaseAnalyzer):
                     title,
                     lead + "; ".join(lines[:6]) + ".",
                     rec,
-                    t_start=t0 - float(c.get("pre_crash_window_s", 10.0)) / 2,
-                    t_end=t0 + 5.0,
+                    t_start=t0,
+                    context_s=float(c.get("pre_crash_window_s", 10.0)) / 2,
                     metrics={"failsafe_count": len(fs_events) + len(fs_modes)},
-                    plot_hint=["timeline"],
+                    plot_hint=["overview"],
                 )
             )
 
@@ -93,34 +137,45 @@ class EventsAnalyzer(BaseAnalyzer):
                     f"verilerinde görülür.",
                     "Pervane, motor ve ESC'leri fiziksel olarak kontrol edin. Çarpma öncesi aralıkta motor "
                     "doyumu, ani voltaj düşüşü veya tutum sıçraması olup olmadığına bakın.",
-                    t_start=tc - win,
-                    t_end=tc + 1.0,
+                    t_start=tc,
+                    context_s=win,
                     metrics={"crash_t": tc},
-                    plot_hint=["attitude", "motors", "battery", "timeline"],
+                    plot_hint=["attitude", "motors", "battery", "overview"],
                 )
             )
 
         # ---------------------------------------------------------------- diğer hatalar
         errors = [e for e in log.events if e.get("type") == "error" and not e.get("resolved")]
-        by_sub: dict[str, list[dict[str, Any]]] = {}
+        flights = airborne_intervals(log, cfg)
+        by_sub: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for e in errors:
-            by_sub.setdefault(e.get("subsys_name", "?"), []).append(e)
-        for sub, evs in by_sub.items():
-            sev = Severity.WARNING
+            sub = str(e.get("subsys_name", "?"))
+            if sub == "PX4_LOG" and PX4_SOFTWARE.search(str(e.get("text", ""))):
+                kind = "software"
+            elif flights and not any(a - 1.0 <= e["t"] <= b + 1.0 for a, b in flights):
+                # açılışta, kalkıştan önce ve inişten sonra yazılan hatalar uçuşu etkilememiştir
+                kind = "ground"
+            else:
+                kind = "flight"
+                if e.get("code") == ERR_UNHEALTHY and faults_in_flight(log, cfg, SENSOR_OF.get(sub, "")):
+                    continue  # sensör sağlığı modülünde raporlanır
+            by_sub.setdefault((sub, kind), []).append(e)
+        for (sub, kind), evs in by_sub.items():
             if sub in ("EKF_PRIMARY",):
                 continue  # EKF modülünde raporlanır
+            sev, title, where, rec = ERROR_KINDS[kind]
             out.append(
                 self.finding(
                     "EVT_ERROR",
                     sev,
-                    f"Otopilot hata kaydı: {evs[0].get('text', sub)}",
-                    f"{sub} alt sisteminde {len(evs)} hata kaydı: "
+                    f"{title}: {evs[0].get('text', sub)}",
+                    f"{sub} alt sisteminde {where}{len(evs)} hata kaydı: "
                     + ", ".join(f"{fmt_time(e['t'])} {e.get('text', '')}" for e in evs[:4])
                     + ".",
-                    "İlgili alt sistemin bulgularına bakın; hata uçuş boyunca düzelmediyse donanımı kontrol edin.",
+                    rec,
                     t_start=evs[0]["t"],
                     metrics={"subsys": sub, "count": len(evs)},
-                    plot_hint=["timeline"],
+                    plot_hint=["overview"],
                 )
             )
 
@@ -158,10 +213,10 @@ class EventsAnalyzer(BaseAnalyzer):
                     + ". Güç kesintisi (brownout), çarpma veya SD kart sorunu adayıdır.",
                     "Güç bulgularını (Vcc) ve son saniyelerdeki tutum/irtifa verisini inceleyin; SD kartı kontrol "
                     "edin (hızlı, sağlam bir kart kullanın).",
-                    t_start=max(0.0, log.duration_s - 10.0),
-                    t_end=log.duration_s,
+                    t_start=log.duration_s,
+                    context_s=10.0,
                     metrics={"alt_at_end": alt_end, "file_truncated": truncated},
-                    plot_hint=["timeline", "power"],
+                    plot_hint=["overview", "power"],
                 )
             )
         elif truncated:
@@ -194,7 +249,7 @@ class EventsAnalyzer(BaseAnalyzer):
                     f"Otopilot {len(notable)} önemli mesaj kaydetti",
                     "; ".join(notable[:8]) + (f" (+{len(notable) - 8} mesaj)" if len(notable) > 8 else ""),
                     "Mesajların zaman çizelgesindeki konumunu diğer bulgularla karşılaştırın.",
-                    plot_hint=["timeline"],
+                    plot_hint=["overview"],
                     metrics={"count": len(notable)},
                 )
             )

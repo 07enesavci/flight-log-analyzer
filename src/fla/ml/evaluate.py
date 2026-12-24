@@ -14,7 +14,7 @@ from typing import Any
 
 import numpy as np
 
-from fla.ml.detect import detect_anomalies, make_model, synthetic_normal_flights
+from fla.ml.detect import detect_anomalies, synthetic_normal_flights, train
 from fla.ml.features import window_features
 
 SIGNAL_KINDS = {"low_battery", "vibration", "gps_loss", "gps_glitch", "spoof", "mag_interference", "brownout"}
@@ -27,10 +27,9 @@ EVAL_SCENARIOS = [
 def _rule_mask(result: Any, t: np.ndarray) -> np.ndarray:
     m = np.zeros(len(t), dtype=bool)
     for f in result.findings:
-        if f.category == "anomaly" or f.severity.value == "info" or f.t_start is None:
+        if f.category == "anomaly" or f.severity.value == "info" or f.span is None:
             continue
-        end = f.t_end if f.t_end is not None else f.t_start + 2.0
-        m |= (t >= f.t_start - 1.0) & (t <= end + 1.0)
+        m |= (t >= f.span[0] - 1.0) & (t <= f.span[1] + 1.0)
     return m
 
 
@@ -58,10 +57,7 @@ def evaluate(n_seeds: int = 3, model_types: tuple[str, ...] = ("iforest", "autoe
 
     cfg = load_config()
     normal = synthetic_normal_flights()
-    models = {}
-    for mt in model_types:
-        feats = [window_features(f, cfg) for f in normal]
-        models[mt] = make_model(mt).fit(np.vstack([w.X for w in feats if not w.empty]), feats[0].names)
+    models = {mt: train(normal, mt, cfg) for mt in model_types}
 
     methods = ["Kural"] + [f"ML ({mt})" for mt in model_types] + [f"Hibrit (kural+{model_types[0]})"]
     ys: list[np.ndarray] = []

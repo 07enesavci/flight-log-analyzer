@@ -9,28 +9,27 @@
 </head>
 <body>
 {% macro finding_card(f) %}
-  <div class="finding sev-{{ f.severity }}" data-sev="{{ f.severity }}" data-t0="{{ f.t_start if f.t_start is not none else '' }}"
-       data-t1="{{ f.t_end if f.t_end is not none else '' }}" data-plots="{{ f.plot_hint | join(',') }}">
+  <div class="finding sev-{{ f.severity }}{% if f.plots %} linked{% endif %}" data-sev="{{ f.severity }}"
+       {% if f.span %}data-t0="{{ f.span[0] }}" data-t1="{{ f.span[1] }}"{% endif %} data-plots="{{ f.plots | join(',') }}">
     <div class="head">
       <span class="badge b-{{ f.severity }}">{{ sev_tr[f.severity] }}</span>
       <span class="title">{{ f.title }}</span><span class="code">{{ f.code }}</span>
-      {% if f.t_start is not none %}<span class="time">{{ fmt_time(f.t_start) }}{% if f.t_end is not none %} – {{ fmt_time(f.t_end) }}{% endif %} · grafikte göster</span>{% endif %}
+      <span class="time">{% if f.t_start is not none %}{{ fmt_span(f.t_start, f.t_end) }}{% endif %}{% if f.plots %}{% if f.t_start is not none %} · {% endif %}{{ "haritada" if f.plots == ["map"] else "grafikte" }} göster{% endif %}</span>
     </div>
     <div class="desc">{{ f.description }}</div>
-    {% if f.rec_same_as %}<div class="rec"><b>Ne yapmalı:</b> “{{ f.rec_same_as }}” bulgusundaki öneriyle aynı.</div>
-    {% elif f.recommendation %}<div class="rec"><b>Ne yapmalı:</b> {{ f.recommendation }}</div>{% endif %}
-    {% if f.metrics %}<details><summary>Ölçümler</summary><table>
+    {% if f.recommendation %}<div class="rec"><b>Ne yapmalı:</b> {{ f.recommendation }}</div>{% endif %}
+    {% if f.metrics %}<details><summary>Ölçümler</summary><table class="kv">
       {% for k, v in f.metrics.items() %}<tr><td>{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}
     </table></details>{% endif %}
   </div>
 {% endmacro %}
 <header>
   <h1>Uçuş Analiz Raporu</h1>
-  <div class="sub">{{ file_name }} · {{ autopilot }} {{ vehicle }} · {{ firmware or "sürüm bilinmiyor" }}{% if board %} · {{ board }}{% endif %}{% if start_time %} · {{ start_time }}{% endif %}</div>
+  <div class="sub">{{ file_name }} · {{ vehicle }} · {{ firmware or "sürüm bilinmiyor" }}{% if board %} · {{ board }}{% endif %}{% if start_time %} · {{ start_time }}{% endif %}</div>
 </header>
 <main>
 <nav class="toc">
-  <a href="#ozet">Özet</a><a href="#bulgular">Bulgular</a>{% if security_findings %}<a href="#guvenlik">Güvenlik</a>{% endif %}
+  <a href="#ozet">Özet</a><a href="#bulgular">Bulgular</a>{% if security_findings %}<a href="#guvenlik">Güvenlik</a>{% endif %}{% if ml_note %}<a href="#ml">ML</a>{% endif %}
   {% if map_html %}<a href="#harita">Harita</a>{% endif %}<a href="#grafikler">Grafikler</a><a href="#zaman">Zaman çizelgesi</a><a href="#detay">Ayrıntılar</a>
 </nav>
 
@@ -92,6 +91,15 @@
 </section>
 {% endif %}
 
+{% if ml_note %}
+<section id="ml" class="card">
+  <h2>ML Anomali Tespiti ({{ ml_model }})</h2>
+  <p class="note">{{ ml_note }}</p>
+  {% if not ml_findings %}<p class="muted">Normal uçuşlardan sapan bölüm bulunmadı.</p>{% endif %}
+  {% for f in ml_findings %}{{ finding_card(f) }}{% endfor %}
+</section>
+{% endif %}
+
 {% if map_html %}
 <section id="harita" class="card">
   <h2>Rota haritası</h2>
@@ -101,13 +109,13 @@
 {% endif %}
 
 <section id="grafikler">
-  {% for key, title, html in plots %}
-    <div class="plot" id="wrap-{{ key }}">{{ html | safe }}</div>
+  {% for key, is_time, html in plots %}
+    <div class="plot" id="wrap-{{ key }}"{% if is_time %} data-time{% endif %}>{{ html | safe }}</div>
   {% endfor %}
 </section>
 
 <section id="zaman" class="two">
-  <div class="card">
+  <div class="card scroll">
     <h2>Zaman çizelgesi</h2>
     <table><tr><th>Zaman</th><th>Olay</th></tr>
       {% for e in timeline %}<tr><td>{{ fmt_time(e.t) }}</td><td>{{ e.text }}</td></tr>{% endfor %}
@@ -133,7 +141,7 @@
   </div>
   <div class="card">
     <h2>Log bilgisi</h2>
-    <table>
+    <table class="kv">
       {% for k, v in log_info %}<tr><td>{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}
     </table>
   </div>
@@ -154,12 +162,13 @@
       });
     });
   });
-  // bulguya tıkla → ilgili grafiğe git ve zaman aralığına yakınlaş
-  function zoom(div, t0, t1){
+  // bulguya tıkla → ilgili grafiğe git ve zaman aralığına yakınlaş (zamanı olmayan bulguda uçuşun tamamı görünür)
+  function zoom(div, range){
     if (!window.Plotly || !div || !div.layout) return;
     var upd = {};
-    Object.keys(div.layout).forEach(function(k){ if (/^xaxis\d*$/.test(k)) upd[k + '.range'] = [t0, t1]; });
-    if (!Object.keys(upd).length) upd['xaxis.range'] = [t0, t1];
+    Object.keys(div.layout).forEach(function(k){
+      if (/^xaxis\d*$/.test(k)) { if (range) upd[k + '.range'] = range.slice(); else upd[k + '.autorange'] = true; }
+    });
     Plotly.relayout(div, upd);
   }
   document.querySelectorAll('.finding').forEach(function(el){
@@ -172,8 +181,9 @@
         var wrap = document.getElementById('wrap-' + p);
         if (!wrap) return;
         if (!first) first = wrap;
-        var div = wrap.querySelector('.plotly-graph-div');
-        if (!isNaN(t0)) { var e = isNaN(t1) ? t0 + 5 : t1; var pad = Math.max(3, (e - t0) * 0.3); zoom(div, t0 - pad, e + pad); }
+        if (!('time' in wrap.dataset)) return;  // yatay ekseni zaman olmayan grafik
+        var pad = Math.max(3, (t1 - t0) * 0.3);
+        zoom(wrap.querySelector('.plotly-graph-div'), isNaN(t0) ? null : [t0 - pad, t1 + pad]);
       });
       if (!first && plots.indexOf('map') >= 0) first = document.getElementById('harita');
       if (first) { first.scrollIntoView({behavior:'smooth', block:'center'}); first.classList.remove('flash'); void first.offsetWidth; first.classList.add('flash'); }

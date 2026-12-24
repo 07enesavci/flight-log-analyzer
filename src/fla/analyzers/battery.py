@@ -6,38 +6,81 @@ import math
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from fla.analyzers.base import BaseAnalyzer
-from fla.analyzers.util import airborne_part, fmt_intervals, fmt_time, runs, sample_rate, total_duration
+from fla.analyzers.util import (
+    airborne_intervals,
+    airborne_part,
+    fmt_intervals,
+    fmt_time,
+    in_intervals,
+    runs,
+    sample_rate,
+    total_duration,
+)
 from fla.models import Finding, FlightLog, Severity
+
+# ArduPilot'un BATT_LOW_VOLT varsayılanı: ayarlanmamış araçta hücre sayısını göstermez
+DEFAULT_LOW_VOLT = 10.5
+
+
+def cells_from_params(params: dict[str, float], volts: float | None, full: float) -> int | None:
+    """Araç parametrelerinin gösterdiği hücre sayısı: PX4 hücre sayısı > failsafe voltajı.
+
+    Ölçülen paket voltajıyla bağdaşmayan sayı (yanlış girilmiş ``BAT1_N_CELLS`` gibi) kullanılmaz.
+    """
+    counts = [params.get("BAT1_N_CELLS") or params.get("BAT_N_CELLS") or 0]
+    for p, per in (("BATT_LOW_VOLT", 3.5), ("BATT_CRT_VOLT", 3.3)):
+        limit = params.get(p) or 0
+        counts.append(round(limit / per) if limit > 2.5 and abs(limit - DEFAULT_LOW_VOLT) > 0.01 else 0)
+    return next(
+        (int(n) for n in counts if 1 <= n <= 16 and (volts is None or volts / n <= full + 0.25)), None
+    )
+
+
+def cells_from_voltage(volts: float, full: float) -> int | None:
+    """Paket voltajını açıklayan en küçük hücre sayısı (batarya doluya yakın sayılır)."""
+    n = max(1, math.ceil(volts / (full + 0.05)))
+    return n if volts / n >= 3.0 else None
 
 
 def estimate_cells(log: FlightLog, cfg: dict[str, Any]) -> int | None:
-    """Hücre sayısını tahmin eder: yapılandırma > BATT_LOW_VOLT > başlangıç voltajı."""
+    """Hücre sayısını tahmin eder: yapılandırma > araç parametreleri > başlangıç voltajı."""
     c = cfg.get("battery", {})
     if c.get("cells"):
         return int(c["cells"])
-    for p, per in (("BATT_LOW_VOLT", 3.5), ("BATT_CRT_VOLT", 3.3), ("BAT1_V_EMPTY", 3.5)):
-        v = log.params.get(p)
-        if v and v > 2.5:
-            n = round(v / per)
-            if 1 <= n <= 16:
-                if p == "BAT1_V_EMPTY":  # PX4: hücre başı değer
-                    break
-                return int(n)
-    n_px4 = log.params.get("BAT1_N_CELLS") or log.params.get("BAT_N_CELLS")
-    if n_px4 and 1 <= n_px4 <= 16:
-        return int(n_px4)
-    bat = log.battery
-    if bat is None or "voltage" not in bat:
-        return None
-    v = bat["voltage"].astype(float)
-    v = v[v > 1.0]
-    if v.empty:
-        return None
-    v0 = float(v.iloc[: max(3, len(v) // 50)].median())
-    n = max(1, math.ceil(v0 / 4.25))
-    return int(n) if v0 / n >= 3.0 else None
+    full = float(c.get("cell_full_v", 4.2))
+    v0 = None
+    if log.battery is not None and "voltage" in log.battery:
+        v = log.battery["voltage"].astype(float)
+        v = v[v > 1.0]
+        if len(v):
+            v0 = float(v.iloc[: max(3, len(v) // 50)].median())
+    n = cells_from_params(log.params, v0, full)
+    if n is None and v0 is not None:
+        n = cells_from_voltage(v0, full)
+        if n is None and log.params.get("BATT_LOW_VOLT") and v0 / 3 <= full:
+            n = 3  # voltaj hiçbir sağlıklı pakete uymuyor; varsayılan sınırın yazıldığı 3S derin deşarj olmuş
+    return n
+
+
+def voltage_is_noise(volt: pd.Series, cfg: dict[str, Any]) -> bool:
+    """Voltaj girişi boşta mı? Bağlı olmayan giriş her örnekte rastgele bir değer okur.
+
+    Gerçek uçuşlarda ardışık iki örnek arasındaki fark, voltajın medyan %3'ünü geçmez; boştaki girişte %19-24'tür.
+    """
+    v = volt.dropna().to_numpy(dtype=float)
+    if len(v) < 10 or np.median(v) <= 0:
+        return False
+    limit = float(cfg.get("battery", {}).get("voltage_noise_max", 0.08))
+    return float(np.median(np.abs(np.diff(v)))) / float(np.median(v)) > limit
+
+
+def voltage_is_impossible(volt: pd.Series, cells: int | None, cfg: dict[str, Any]) -> bool:
+    """Tipik voltaj, uçan bir aracı besleyemeyecek kadar düşük mü? Hücre sayısı bilinmiyorsa 1S sayılır."""
+    limit = float(cfg.get("battery", {}).get("cell_impossible_v", 2.0))
+    return float(volt.median()) / (cells or 1) < limit
 
 
 class BatteryAnalyzer(BaseAnalyzer):
@@ -55,17 +98,53 @@ class BatteryAnalyzer(BaseAnalyzer):
         out: list[Finding] = []
         bat = airborne_part(bat_all, log, cfg)
         assert bat is not None
-        cells = estimate_cells(log, cfg)
         volt = bat["voltage"].astype(float)
+        if voltage_is_noise(volt, cfg):
+            return [
+                self.finding(
+                    "BAT_SENSOR_NOISE",
+                    Severity.WARNING,
+                    "Batarya voltajı ölçülemiyor (giriş boşta)",
+                    f"Voltaj değeri örnekten örneğe rastgele değişiyor ({volt.min():.1f}–{volt.max():.1f} V arası). "
+                    "Bu bir bataryadan gelemez: güç modülü bağlı değil veya otopilot yanlış girişi okuyor. Hücre "
+                    "voltajı, iç direnç ve tüketim bu verilerle değerlendirilmedi.",
+                    "Güç modülünün kablosunu ve ayarını (ArduPilot: BATT_MONITOR, BATT_VOLT_PIN; PX4: BAT1_SOURCE, "
+                    "BAT1_V_CHANNEL) kontrol edin. Batarya ölçülmeden uçulursa batarya failsafe'i de çalışmaz.",
+                    metrics={"voltage_min": float(volt.min()), "voltage_max": float(volt.max())},
+                    plot_hint=["battery"],
+                )
+            ]
+        cells = estimate_cells(log, cfg)
+        air_iv = airborne_intervals(log, cfg)
+        if voltage_is_impossible(volt, cells, cfg):
+            if not air_iv:  # masada, USB'den beslenen kart
+                return []
+            typical = float(volt.median())
+            return [
+                self.finding(
+                    "BAT_VOLTAGE_INVALID",
+                    Severity.INFO,
+                    "Batarya voltajı ölçülmüyor",
+                    f"Uçuş boyunca paket voltajı {typical:.2f} V okunuyor; bu voltajla uçulamaz. Voltaj girişi "
+                    "bağlı değil veya kalibre edilmemiş. Batarya bu verilerle değerlendirilmedi.",
+                    "Güç modülünün kablosunu ve voltaj çarpanını (ArduPilot: BATT_VOLT_MULT; PX4: BAT1_V_DIV) "
+                    "kontrol edin. Batarya ölçülmeden uçulursa batarya failsafe'i de çalışmaz.",
+                    metrics={"median_pack_v": typical, "cells": cells},
+                    plot_hint=["battery"],
+                )
+            ]
         sm = volt.rolling(5, center=True, min_periods=1).median()
         t = sm.index.to_numpy(dtype=float)
 
         failsafes = [
             e
             for e in log.events
-            if (e.get("subsys_name") == "FAILSAFE_BATT" and not e.get("resolved"))
-            or e.get("reason") == 4
-            or ("battery" in str(e.get("text", "")).lower() and e.get("type") == "failsafe")
+            if not e.get("advisory")
+            and (
+                (e.get("subsys_name") == "FAILSAFE_BATT" and not e.get("resolved"))
+                or e.get("reason") == 4
+                or ("battery" in str(e.get("text", "")).lower() and e.get("type") == "failsafe")
+            )
         ]
         fs_text = ""
         if failsafes:
@@ -103,17 +182,25 @@ class BatteryAnalyzer(BaseAnalyzer):
                 )
 
         # ---------------------------------------------------------------- akım sensörü
-        has_current = "current" in bat and bat["current"].dropna().abs().max() > float(
-            c.get("current_zero_eps_a", 0.05)
+        # Bağlı olmayan akım girişi gürültü üretir (gerçek loglarda < 0.1 A): tek tek tepeler ölçüm sayılmaz.
+        # Hiç havalanmamış logda motorlar akım çekmez; akım ve tüketim hakkında sonuç çıkarılmaz.
+        flown = bool(air_iv) and "current" in bat
+        measured = flown and bool(bat["current"].notna().any())
+        has_current = measured and float(bat["current"].abs().quantile(0.95)) > float(
+            c.get("current_zero_eps_a", 0.5)
         )
-        if "current" in bat_all and not has_current:
+        if flown and not has_current:
             out.append(
                 self.finding(
                     "BAT_NO_CURRENT",
                     Severity.INFO,
                     "Akım ölçümü yok",
-                    "Uçuş boyunca akım değeri sıfır: akım sensörü bağlı değil veya kalibre edilmemiş. "
-                    "Tüketim (mAh), kalan süre tahmini ve pusula-akım parazit analizi yapılamıyor.",
+                    (
+                        "Uçuş boyunca akım değeri sıfır: akım sensörü bağlı değil veya kalibre edilmemiş. "
+                        if measured
+                        else "Otopilot akımı ölçmüyor, yalnızca voltaj kaydediliyor. "
+                    )
+                    + "Tüketim (mAh) ve kalan süre tahmini yapılamıyor.",
                     "Güç modülünün akım çıkışını bağlayın ve kalibre edin (ArduPilot: BATT_MONITOR=4, "
                     "BATT_AMP_PERVLT; PX4: BAT1_A_PER_V).",
                     plot_hint=["battery"],
@@ -156,19 +243,20 @@ class BatteryAnalyzer(BaseAnalyzer):
         # ---------------------------------------------------------------- tüketim
         if has_current and "consumed_mah" in bat_all:
             cons = bat_all["consumed_mah"].astype(float).dropna()
-            air = bat.index
-            if len(cons) > 2 and len(air) > 2:
+            if len(cons) > 2:
                 used = float(cons.max() - cons.min())
-                air_iv = runs(np.ones(len(air), dtype=bool), air.to_numpy(dtype=float))
-                dur_min = max(total_duration(air_iv) / 60.0, 1e-6)
-                c_air = cons[(cons.index >= air[0]) & (cons.index <= air[-1])]
-                rate = float((c_air.max() - c_air.min()) / dur_min) if len(c_air) > 1 else 0.0
+                drained = float(cons.max())  # otopilot açılışından beri: log başlamadan harcanan da dahil
+                in_air = [cons[in_intervals(cons.index, [iv])] for iv in air_iv]
+                air_s = total_duration(air_iv)
+                dur_min = max(air_s / 60.0, 1e-6)
+                rate = sum(float(x.iloc[-1] - x.iloc[0]) for x in in_air if len(x) > 1) / dur_min
                 capacity = log.params.get("BATT_CAPACITY") or log.params.get("BAT1_CAPACITY") or 0.0
                 metrics: dict[str, Any] = {"consumed_mah": used, "mah_per_min": rate}
                 desc = f"Toplam tüketim {used:.0f} mAh; havada ortalama {rate:.0f} mAh/dk."
-                if capacity and capacity > 0 and rate > 0:
+                # birkaç saniyelik sıçramanın tüketimi uçuş süresi tahminine temel olamaz
+                if capacity > 0 and rate > 0 and air_s >= float(c.get("endurance_min_flight_s", 30.0)):
                     usable = 0.8 * capacity
-                    remaining = max(0.0, usable - used)
+                    remaining = max(0.0, usable - drained)
                     metrics.update(
                         {
                             "capacity_mah": capacity,

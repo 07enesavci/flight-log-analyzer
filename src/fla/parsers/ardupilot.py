@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,10 @@ import numpy as np
 import pandas as pd
 
 from fla.models import FlightLog
-from fla.parsers.dataflash import DataFlashError, read_dataflash
+from fla.parsers.attitude import align_tilt_target
+from fla.parsers.dataflash import DataFlashError, read_dataflash, read_text_log
+from fla.parsers.health import SensorRecord, sensor_health
+from fla.parsers.unknown import known_dop
 from fla.tables import (
     ERR_SUBSYSTEMS,
     EVENTS,
@@ -35,9 +38,26 @@ GPS_LEAP_SECONDS = 18
 
 NEEDED_TYPES = [
     "VIBE", "BAT", "CURR", "GPS", "ATT", "RCOU", "RCIN", "MAG", "MAG2", "MAG3", "XKF4", "NKF4", "POWR",
-    "BARO", "CTUN", "IMU", "IMU2", "IMU3", "MODE", "ERR", "EV", "ARM", "MSG", "PARM", "CMD", "MAVC", "VER", "EKF4",
+    "BARO", "BAR2", "BAR3", "CTUN", "IMU", "IMU2", "IMU3", "MODE", "ERR", "EV", "ARM", "MSG", "PARM", "CMD", "MAVC", "VER", "EKF4",
     "ISBH", "ISBD", "ESC", "ARSP", "TECS",
 ]  # fmt: skip
+
+# Sensör sağlığı: (tür, mesajlar, sağlık alanının sürümlere göre adları, donma denetimi, kullanım parametresi)
+HEALTH_SOURCES: list[tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, ...], str]] = [
+    ("baro", ("BARO", "BAR2", "BAR3"), ("Health", "H"), (), ""),
+    ("mag", ("MAG", "MAG2", "MAG3"), ("Health",), (), "COMPASS_USE"),
+    ("accel", ("IMU", "IMU2", "IMU3"), ("AH", "AcHlt"), ("AccX", "AccY", "AccZ"), "INS_USE"),
+    ("gyro", ("IMU", "IMU2", "IMU3"), ("GH", "GyHlt"), ("GyrX", "GyrY", "GyrZ"), "INS_USE"),
+]
+
+# Bu alanlar olmadan mesaj yorumlanamaz. Bozuk bir FMT kaydı alan adını değiştirebilir; o mesaj atlanır, log okunur.
+ESSENTIAL = {
+    "PARM": {"Name", "Value"},
+    "MSG": {"Message"},
+    "EV": {"Id"},
+    "ERR": {"Subsys", "ECode"},
+    "ATT": {"Roll", "Pitch", "Yaw"},
+}
 
 VEHICLE_PATTERNS = [
     (re.compile(r"\b(ArduCopter|APM:Copter|ArduHeli)\b", re.I), "copter"),
@@ -52,52 +72,27 @@ Getter = Callable[[str], "pd.DataFrame | None"]
 
 
 # ---------------------------------------------------------------------- ham kaynak
-def _frames_via_pymavlink(path: str, types: list[str]) -> dict[str, pd.DataFrame]:
-    """Yedek yol: pymavlink ile okuma (metin .log dosyaları veya hızlı okuyucunun başarısız olduğu durumlar)."""
-    from pymavlink import mavutil
-
-    mlog = mavutil.mavlink_connection(path, dialect="ardupilotmega", zero_time_base=False)
-    rows: dict[str, list[dict[str, Any]]] = {}
-    while True:
-        try:
-            m = mlog.recv_match(type=types)
-        except Exception:  # pragma: no cover - bozuk kayıt
-            continue
-        if m is None:
-            break
-        d = m.to_dict()
-        name = d.pop("mavpackettype", m.get_type())
-        rows.setdefault(name, []).append(d)
-    return {k: pd.DataFrame(v) for k, v in rows.items()}
-
-
 class _Source:
-    """Hızlı okuyucu veya pymavlink üzerinden mesaj tablolarına erişim."""
+    """İkili (.bin) veya metin (.log) DataFlash logunun mesaj tablolarına erişim."""
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, all_types: bool = False) -> None:
         self.path = path
         self.engine = "fast"
-        self.bad_bytes = 0
-        self.truncated = False
-        self._frames: dict[str, pd.DataFrame] = {}
         self._adapted: dict[str, pd.DataFrame] = {}
-        self._fmt_chars: dict[str, dict[str, str]] = {}
         try:
             self._df = read_dataflash(path)
-            self.bad_bytes = self._df.bad_bytes
-            self.truncated = self._df.truncated
-            for name, mf in self._df.formats.items():
-                self._fmt_chars[name] = dict(zip(mf.columns, mf.fmt, strict=False))
         except DataFlashError:
-            self._df = None  # type: ignore[assignment]
-            self.engine = "pymavlink"
-            self._frames = _frames_via_pymavlink(path, NEEDED_TYPES)
+            self.engine = "text"
+            self._df = read_text_log(path, None if all_types else NEEDED_TYPES)
+        self.bad_bytes = self._df.bad_bytes
+        self.truncated = self._df.truncated
+        self._fmt_chars = {n: dict(zip(m.columns, m.fmt, strict=False)) for n, m in self._df.formats.items()}
 
     def get(self, name: str) -> pd.DataFrame | None:
         if name in self._adapted:
             return self._adapted[name]
-        df = self._df.get(name) if self._df is not None else self._frames.get(name)
-        if df is None or df.empty:
+        df = self._df.get(name)
+        if df is None or df.empty or not ESSENTIAL.get(name, set()) <= set(df.columns):
             return None
         df = self._adapt_legacy(name, df)
         self._adapted[name] = df
@@ -110,7 +105,7 @@ class _Source:
             # eski GPS: TimeMS = GPS hafta zamanı (ms), T = açılıştan beri ms
             df = df.assign(TimeUS=df["T"].to_numpy(dtype=np.float64) * 1000.0)
         elif "TimeUS" not in cols and "TimeMS" not in cols and name not in ("FMT", "FMTU", "UNIT", "MULT"):
-            est = self._df.estimate_time_us(name) if self._df is not None else None
+            est = self._df.estimate_time_us(name)
             if est is not None and len(est) == len(df):
                 df = df.assign(TimeUS=est)
         if name == "RCOU" and "Ch1" in cols and "C1" not in cols:
@@ -130,9 +125,7 @@ class _Source:
         return self._fmt_chars.get(msg, {}).get(col)
 
     def message_counts(self) -> dict[str, int]:
-        if self._df is not None:
-            return self._df.counts()
-        return {k: len(v) for k, v in self._frames.items()}
+        return self._df.counts()
 
 
 # ---------------------------------------------------------------------- yardımcılar
@@ -285,7 +278,7 @@ def _gps_to_utc(week: float, ms: float) -> pd.Timestamp:
 # ---------------------------------------------------------------------- ana fonksiyon
 def parse_ardupilot(path: str | Path, keep_raw: bool = False) -> FlightLog:
     path = str(path)
-    src = _Source(path)
+    src = _Source(path, all_types=keep_raw)
 
     # Zaman sıfırı: önemli mesajların ilk zaman damgası
     t_candidates = []
@@ -405,11 +398,15 @@ def parse_ardupilot(path: str | Path, keep_raw: bool = False) -> FlightLog:
             t0,
         )  # fmt: skip
         if g is not None:
-            if src.fmt_char("GPS", "Lat") == "i":  # çok eski: 1e7 ölçekli int
-                g["lat"] /= 1e7
-                g["lon"] /= 1e7
-            no_fix = (g["lat"].abs() < 1e-9) & (g["lon"].abs() < 1e-9)
-            g.loc[no_fix, ["lat", "lon", "alt"]] = np.nan
+            if {"lat", "lon"} <= set(g.columns):
+                if src.fmt_char("GPS", "Lat") == "i":  # çok eski: 1e7 ölçekli int
+                    g[["lat", "lon"]] /= 1e7
+                no_fix = (g["lat"].abs() < 1e-9) & (g["lon"].abs() < 1e-9)
+                g.loc[no_fix, ["lat", "lon", "alt"]] = np.nan
+            else:  # tek koordinat konum değildir
+                g = g.drop(columns=["lat", "lon"], errors="ignore")
+            if "hdop" in g:
+                g["hdop"] = known_dop(g["hdop"])
             flight.gps = g
             if {"gps_week", "gps_ms"} <= set(g.columns):
                 valid = g[(g["gps_week"] > 1000) & (g["fix_type"] >= 3)] if "fix_type" in g else g
@@ -428,6 +425,16 @@ def parse_ardupilot(path: str | Path, keep_raw: bool = False) -> FlightLog:
          "des_pitch": ["DesPitch"], "des_yaw": ["DesYaw"]},
         t0,
     )  # fmt: skip
+    if flight.attitude is not None and not {"des_roll", "des_pitch"} <= set(flight.attitude.columns):
+        flight.attitude = flight.attitude.drop(columns=["des_roll", "des_pitch"], errors="ignore")
+    if flight.vehicle_type == "copter":
+        flight.attitude = align_tilt_target(flight.attitude)
+    elif vehicle == "plane" and flight.attitude is not None and "des_yaw" in flight.attitude:
+        # İleri uçuşta istenen yaw yoktur, yerine 0 yazılır; dikey uçuşta (quadplane) gerçek hedeftir
+        des_yaw = flight.attitude["des_yaw"].replace(0.0, np.nan)
+        flight.attitude = flight.attitude.drop(columns="des_yaw")
+        if des_yaw.notna().any():
+            flight.attitude["des_yaw"] = des_yaw
 
     # ---------------------------------------------------------------- motorlar
     rcou = src.get("RCOU")
@@ -499,6 +506,8 @@ def parse_ardupilot(path: str | Path, keep_raw: bool = False) -> FlightLog:
             for col_name, raw_name in (("climb_rate", "CRt"), ("des_climb_rate", "DCRt")):
                 if col_name in c and src.fmt_char("CTUN", raw_name) in ("h", "i"):
                     c[col_name] = c[col_name] / 100.0  # cm/s → m/s
+            if "thr_out" in c and (vehicle == "plane" or float(c["thr_out"].abs().max()) > 1.5):
+                c["thr_out"] = c["thr_out"] / 100.0  # ArduPlane yüzde yazar
         flight.ctun = c
     imu = src.get("IMU")
     if imu is not None:
@@ -539,8 +548,36 @@ def parse_ardupilot(path: str | Path, keep_raw: bool = False) -> FlightLog:
         "bad_bytes": src.bad_bytes,
         "truncated": src.truncated,
         "message_counts": src.message_counts(),
+        **sensor_health(_sensor_records(src, t0, params)),
     }
     return flight
+
+
+def _sensor_records(src: _Source, t0: float, params: dict[str, float]) -> Iterator[SensorRecord]:
+    """Kullanılan her sensörün sağlık bayrakları.
+
+    Yeni sürümlerde sensör numarası mesajın içindedir, eskilerde ikinci ve üçüncü sensörün kendi mesajı vardır.
+    Kapatılmış sensör (``COMPASS_USE2 = 0`` gibi) uçuşu etkilemez, atlanır.
+    """
+    for kind, messages, flags, axes, use in HEALTH_SOURCES:
+        for k, message in enumerate(messages):
+            df = src.get(message)
+            t = _time_s(df) if df is not None else None
+            if df is None or t is None:
+                continue
+            flag = next((c for c in flags if c in df.columns), None)
+            values = df[list(axes)].to_numpy(dtype=float) if axes and set(axes) <= set(df.columns) else None
+            if flag is None and values is None:
+                continue
+            col = _instance_col(df)
+            for inst, rows in df.groupby(col).indices.items() if col else [(0, np.arange(len(df)))]:
+                number = k + int(inst)
+                if use and params.get(f"{use}{number + 1 if number else ''}", 1) == 0:
+                    continue
+                healthy = df[flag].to_numpy()[rows] != 0 if flag else np.ones(len(rows), dtype=bool)
+                yield SensorRecord(
+                    kind, number, t[rows] - t0, healthy, None if values is None else values[rows]
+                )
 
 
 def _motor_channels(params: dict[str, float], rcou: pd.DataFrame) -> list[tuple[int, int]]:
@@ -557,9 +594,9 @@ def _motor_channels(params: dict[str, float], rcou: pd.DataFrame) -> list[tuple[
             by_func[f - 73] = int(m.group(1))
     if by_func:
         return sorted(by_func.items())
-    n = FRAME_CLASS_MOTORS.get(int(params.get("FRAME_CLASS", 0) or 0))
-    if n:
-        return [(i, i) for i in range(1, n + 1)]
+    outputs = FRAME_CLASS_MOTORS.get(int(params.get("FRAME_CLASS", 0) or 0))
+    if outputs:
+        return [(k, k) for k in outputs]
     # sezgisel: değişen ve 900-2200 aralığındaki ilk kanallar
     active = []
     for ch in range(1, 15):
@@ -574,16 +611,27 @@ def _motor_channels(params: dict[str, float], rcou: pd.DataFrame) -> list[tuple[
     return [(i + 1, ch) for i, ch in enumerate(active)] or [(1, 1), (2, 2), (3, 3), (4, 4)]
 
 
+def _mode_of(value: Any, modes: dict[int, str]) -> tuple[int, str]:
+    """MODE kaydının (numara, ad) karşılığı. Eski metin loglarında numara yerine ad yazılıdır (ör. "AltHold")."""
+    try:
+        num = int(value)
+    except ValueError:
+        key = re.sub(r"[^A-Z0-9]", "", str(value).upper())
+        num = next((n for n, m in modes.items() if m.replace("_", "") == key), -1)
+        return num, modes.get(num, str(value).upper())
+    return num, modes.get(num, f"MODE_{num}")
+
+
 def _events(src: _Source, t0: float, vehicle: str) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     modes = MODES_BY_VEHICLE.get(vehicle, MODES_BY_VEHICLE["copter"])
 
     mode = src.get("MODE")
-    if mode is not None:
+    num_col = next((c for c in ("ModeNum", "Mode") if mode is not None and c in mode.columns), None)
+    if mode is not None and num_col is not None:
         tm = _time_s(mode)
-        num_col = "ModeNum" if "ModeNum" in mode.columns else "Mode"
         for i in range(len(mode)):
-            num = int(mode[num_col].iloc[i])
+            num, mode_name = _mode_of(mode[num_col].iloc[i], modes)
             rsn = int(mode["Rsn"].iloc[i]) if "Rsn" in mode.columns else None
             rname, rtext = (
                 MODE_REASONS.get(rsn, (str(rsn), "bilinmiyor")) if rsn is not None else (None, None)
@@ -592,13 +640,13 @@ def _events(src: _Source, t0: float, vehicle: str) -> list[dict[str, Any]]:
                 {
                     "t": float(tm[i] - t0) if tm is not None else 0.0,
                     "type": "mode",
-                    "mode": modes.get(num, f"MODE_{num}"),
+                    "mode": mode_name,
                     "mode_num": num,
                     "reason": rsn,
                     "reason_name": rname,
                     "reason_text": rtext,
                     "failsafe": rsn in FAILSAFE_REASONS if rsn is not None else False,
-                    "text": f"Mod: {modes.get(num, num)}" + (f" ({rtext})" if rtext else ""),
+                    "text": f"Mod: {mode_name}" + (f" ({rtext})" if rtext else ""),
                 }
             )
 
@@ -622,7 +670,7 @@ def _events(src: _Source, t0: float, vehicle: str) -> list[dict[str, Any]]:
                     "subsys_name": name,
                     "code": code,
                     "resolved": code == 0,
-                    "text": err_code_text(sub, code),
+                    "text": err_code_text(sub, code, vehicle),
                 }
             )
 
@@ -685,6 +733,8 @@ def _commands(src: _Source, t0: float) -> list[dict[str, Any]]:
                     "lat": float(r.get("Lat", np.nan)),
                     "lon": float(r.get("Lng", np.nan)),
                     "alt": float(r.get("Alt", np.nan)),
+                    "params": [float(r.get(f"Prm{k}", 0.0)) for k in range(1, 5)],
+                    "frame": int(r.get("Frame", -1)),
                 }
             )
     mavc = src.get("MAVC")

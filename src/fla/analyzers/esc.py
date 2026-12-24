@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from fla.analyzers.base import BaseAnalyzer
-from fla.analyzers.util import airborne_mask, fmt_intervals, hover_mask, runs
+from fla.analyzers.util import airborne_mask, fmt_intervals, hover_mask, runs, single_outlier
 from fla.models import Finding, FlightLog, Severity
 
 
@@ -108,34 +108,52 @@ class EscAnalyzer(BaseAnalyzer):
         h = esc[hov & (esc["rpm"] > 0)]
         if h.empty:
             return []
-        means = h.groupby("inst")["rpm"].mean()
-        counts = h.groupby("inst")["rpm"].size()
-        means = means[counts >= 10]
-        if len(means) < 3:
+        # ortanca: kısa bir bozulma (rüzgâr, zemin teması) bir motorun değerini kaydırmasın
+        typical = h.groupby("inst")["rpm"].median()
+        typical = typical[h.groupby("inst")["rpm"].size() >= 10]
+        if len(typical) < 3:
             return []
-        ref = float(means.median())
-        dev = (means - ref) / ref
-        k = int(dev.abs().idxmax())
-        d = float(dev.loc[k])
+        # Yük bir tarafa kayınca motorlar ikişer ikişer ayrılır; bu ESC/pervane sorunu değildir (MOT_COG_OFFSET)
+        out_of_line = single_outlier(typical, low=True)
+        if out_of_line is None:
+            return []
+        k = int(out_of_line)
+        ref = float(typical.median())
+        d = (float(typical.loc[k]) - ref) / ref
         warn, crit = float(c.get("rpm_imbalance_warn", 0.08)), float(c.get("rpm_imbalance_critical", 0.15))
         if abs(d) < warn:
             return []
-        table = ", ".join(f"ESC{int(i) + 1}: {v:.0f}" for i, v in means.items())
+        table = ", ".join(f"ESC{int(i) + 1}: {v:.0f}" for i, v in typical.items())
         direction = "yüksek" if d > 0 else "düşük"
         return [
             self.finding(
                 "ESC_RPM_IMBALANCE", Severity.CRITICAL if abs(d) >= crit else Severity.WARNING,
                 f"Hover'da ESC{k + 1} RPM'i diğerlerinden %{abs(d) * 100:.0f} {direction}",
-                f"Hover sırasında ortalama RPM'ler: {table} (medyan {ref:.0f}). ESC{k + 1} medyandan "
+                f"Hover sırasında tipik (ortanca) RPM'ler: {table}. ESC{k + 1} motorların ortancasından ({ref:.0f}) "
                 f"%{d * 100:+.0f} sapıyor. Aynı itkiyi üretmek için bir motorun belirgin farklı hızda dönmesi "
                 "o motor/pervane çiftinde verim farkı olduğunu gösterir.",
                 "Yüksek RPM: pervane hasarlı, kırık uçlu veya yanlış (küçük/düşük adımlı) olabilir. Düşük RPM: pervane "
                 "büyük/yüksek adımlı veya motor zorlanıyor (yatak, sargı). Pervaneleri aynı model ve yönle "
                 "değiştirip tekrar ölçün; motorların KV değerlerinin aynı olduğundan emin olun.",
-                metrics={"esc": k + 1, "deviation": d, "rpm_means": {int(i) + 1: float(v) for i, v in means.items()}},
+                metrics={"esc": k + 1, "deviation": d, "rpm_medians": {int(i) + 1: float(v) for i, v in typical.items()}},
                 plot_hint=["esc"],
             )
         ]  # fmt: skip
+
+    @staticmethod
+    def _wanted_to_spin(log: FlightLog, esc: int, a: float, b: float, c: dict[str, Any]) -> bool | None:
+        """Otopilot o anda motorun dönmesini mi istiyordu? (hızlı alçalmada en düşük devir istenir)
+
+        ESC'nin karşılığı olan bir motor çıkışı yoksa ``None``.
+        """
+        col = f"m{esc + 1}"
+        if log.motors is None or col not in log.motors:
+            return None
+        low, high = log.motor_pwm_range
+        out = log.motors[col][(log.motors.index >= a - 0.2) & (log.motors.index <= b)]
+        if out.empty:
+            return None
+        return bool(out.median() >= low + float(c.get("dropout_min_output", 0.2)) * (high - low))
 
     # ------------------------------------------------------------------ RPM kaybı
     def _rpm_dropout(
@@ -146,7 +164,9 @@ class EscAnalyzer(BaseAnalyzer):
         spinning = {k: g for k, g in groups.items() if "rpm" in g and (g["rpm"] > 0).any()}
         if len(spinning) < 2:
             return []
-        for k, g in spinning.items():
+        for k, g in groups.items():
+            if "rpm" not in g:
+                continue
             t = g.index.to_numpy(dtype=float)
             air = airborne_mask(log, g.index, cfg)
             zero = air & (g["rpm"].to_numpy(dtype=float) <= 1.0)
@@ -157,20 +177,27 @@ class EscAnalyzer(BaseAnalyzer):
                     for j, o in spinning.items()
                     if j != k and ((o.index >= a) & (o.index <= b)).any()
                 )
-                if others_spin:
+                wanted = self._wanted_to_spin(log, k, a, b, c)
+                # Hiç devir bildirmeyen ESC boş bir kanal da olabilir: yalnızca motoruna komut veriliyorsa sayılır
+                if others_spin and (wanted or (wanted is None and k in spinning)):
                     events.append((k, a, b))
         if not events:
             return []
         motors = sorted({k + 1 for k, _, _ in events})
         iv = [(a, b) for _, a, b in events]
         total = sum(b - a for a, b in iv)
+        if any(k in spinning for k, _, _ in events):
+            title = "Havadayken motor RPM'i sıfıra düştü (desync / motor durması)"
+            cause = "Bu bir ESC senkron kaybı (desync), anlık motor durması"
+        else:
+            title = "Motor uçuşta hiç dönmedi (0 RPM)"
+            cause = "Çıkışına komut verildiği hâlde log boyunca devir bildirmedi: motor veya ESC arızası"
         return [
             self.finding(
                 "ESC_RPM_DROPOUT", Severity.CRITICAL,
-                "Havadayken motor RPM'i sıfıra düştü (desync / motor durması)",
+                title,
                 f"ESC{', ESC'.join(map(str, motors))} havadayken diğer motorlar dönerken 0 RPM bildirdi: "
-                f"{fmt_intervals(iv)} (toplam {total:.1f} sn). Bu bir ESC senkron kaybı (desync), anlık motor durması "
-                "veya ESC telemetri kablosunda kesinti olabilir.",
+                f"{fmt_intervals(iv)} (toplam {total:.1f} sn). {cause} veya ESC telemetri kablosunda kesinti olabilir.",
                 "Aynı anlarda tutum bozulması/irtifa kaybı varsa gerçek motor durmasıdır: ESC firmware'ini güncelleyin, "
                 "BLHeli'de 'timing' ve 'demag compensation' ayarlarını yükseltin, motor-ESC kablolarını ve lehimleri "
                 "kontrol edin. Tutum etkilenmediyse telemetri kablosunu/DShot sinyal hattını kontrol edin.",

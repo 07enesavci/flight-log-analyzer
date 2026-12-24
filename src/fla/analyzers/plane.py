@@ -108,7 +108,7 @@ class PlaneAnalyzer(BaseAnalyzer):
                         f"Hava hızı ile GPS yer hızı arasındaki fark uçuş boyunca medyan {diff:.1f} m/s. Bu kadar "
                         "sürekli fark rüzgârla açıklanamaz; hava hızı ölçeği (ratio) hatalı olabilir.",
                         "Hava hızı kalibrasyonunu yenileyin (ArduPilot: ARSPD_AUTOCAL=1 ile uçuşta otomatik "
-                        "ayarlama; PX4: ASPD_SCALE).",
+                        "ayarlama; PX4: ASPD_SCALE_1).",
                         metrics={"median_abs_diff_mps": diff},
                         plot_hint=["airspeed"],
                     )
@@ -193,7 +193,7 @@ class PlaneAnalyzer(BaseAnalyzer):
                         "PLANE_THROTTLE_SATURATED",
                         Severity.WARNING,
                         "Gaz sürekli maksimumda (itki yetersiz)",
-                        f"Uçuşun %{frac * 100:.0f}'inde TECS gazı maksimumda. Araç istenen hız ve irtifayı ancak tam "
+                        f"Uçuşun %{frac * 100:.0f} kadarında TECS gazı maksimumda. Araç istenen hız ve irtifayı ancak tam "
                         "gazla koruyabiliyor; tırmanma ve rüzgâr için pay kalmıyor.",
                         "Ağırlığı azaltın, pervane/motor/batarya kombinasyonunu güçlendirin veya seyir hızını "
                         "(ArduPilot: AIRSPEED_CRUISE/TRIM_ARSPD_CM; PX4: FW_AIRSPD_TRIM) düşürün.",

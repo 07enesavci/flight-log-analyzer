@@ -6,17 +6,18 @@
 
 ## Neler yapar?
 
-- **Sağlık skoru** ve önem sırasına dizilmiş **bulgular**: titreşim (FFT dahil), batarya, motorlar, GPS, pusula, tutum/PID, EKF, güç, failsafe/crash.
+- **Sağlık skoru** ve önem sırasına dizilmiş **bulgular**: titreşim (FFT dahil), batarya, motorlar, GPS, pusula, tutum/PID, sensör arızaları, EKF, güç, failsafe/crash.
 - Her bulgu için **ne bulundu** (sayılarla) ve **ne yapmalı** (somut adımlar, parametre adları).
 - **Güvenlik değerlendirmesi**: GPS aldatma belirtileri, uçuşta parametre/görev değişikliği, kumandasız mod değişikliği.
 - **ML anomali tespiti** (Isolation Forest, autoencoder, LSTM) ve isteğe bağlı **yerel LLM özeti**.
 - **Sürü analizi**, **öncesi/sonrası karşılaştırma**, etkileşimli **HTML/PDF raporlar**, **web arayüzü** ve **REST API**.
 
-## Üç komutta başlangıç
+## Hızlı başlangıç
 
 ```bash
 git clone https://github.com/07enesavci/flight-log-analyzer.git && cd flight-log-analyzer
-pip install -e ".[all]"       # tercihen bir sanal ortamda (python -m venv .venv)
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -e ".[all]"
 fla demo                      # örnek loglar üretir ve analiz eder
 fla analyze ucus.bin --open   # kendi logunuz
 ```

@@ -83,7 +83,8 @@ def _replay_plot(
     """Kuşbakışı animasyonlu tekrar: her araç bir nokta + son ``trail_s`` saniyelik iz."""
     from fla.report.plots import local_xy
 
-    tracks = [tr for tr in res.tracks if np.isfinite(tr.lat).any()]
+    # ortak zamanı olmayan araçlar birlikte uçmuş gibi oynatılmaz
+    tracks = [tr for tr in res.tracks if tr.shared and np.isfinite(tr.lat).any()]
     if not tracks or len(tracks[0].t) < 3:
         return None
     t = tracks[0].t
@@ -133,9 +134,9 @@ def _replay_plot(
                         for fr in frames]}  # fmt: skip
     fig.update_layout(
         title="Animasyonlu tekrar (kuşbakışı)", height=560, template="plotly_white",
-        margin={"l": 50, "r": 20, "t": 50, "b": 90}, updatemenus=[btn], sliders=[slider],
+        margin={"l": 50, "r": 20, "t": 90, "b": 90}, updatemenus=[btn], sliders=[slider],
         xaxis={"title": "Doğu (m)", "range": xr}, yaxis={"title": "Kuzey (m)", "range": yr, "scaleanchor": "x"},
-        legend={"orientation": "h", "y": 1.08},
+        legend={"orientation": "h", "y": 1.0, "yanchor": "bottom"}, title_y=0.97, title_yanchor="top",
     )  # fmt: skip
     return fig
 

@@ -8,10 +8,14 @@ Uç noktalar:
   POST /analyze                log yükle → analiz sonucu (JSON)
   POST /report?format=html|pdf log yükle → rapor dosyası
   POST /swarm                  birden fazla log → sürü analizi (JSON)
+  POST /tlog                   telemetri kaydı → bağlantı güvenliği denetimi (JSON)
+
+Yüklenen dosyalar yalnızca istek süresince geçici klasörde tutulur; önbelleğe yazılmaz.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import tempfile
@@ -24,6 +28,9 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import HTMLResponse, Response
 
 from fla import __version__
+from fla.web.uploads import clean_name, content_disposition
+
+log = logging.getLogger(__name__)
 
 MAX_UPLOAD_MB = float(os.environ.get("FLA_API_MAX_MB", 512))
 ALLOWED = {".bin", ".ulg", ".log"}
@@ -42,12 +49,13 @@ def _saved(files: list[UploadFile], allowed: set[str] | None = None) -> Iterator
     try:
         paths = []
         for i, f in enumerate(files):
-            name = Path(f.filename or f"log{i}.bin").name
+            name = clean_name(f.filename, f"log{i}.bin")
             if Path(name).suffix.lower() not in allowed:
                 raise HTTPException(
                     415, f"Desteklenmeyen dosya türü: {name} (izinli: {', '.join(sorted(allowed))})"
                 )
-            p = Path(d) / f"{i}_{name}"
+            p = Path(d) / str(i) / name  # aynı adlı iki dosya olabilir; ad raporda göründüğü için değişmez
+            p.parent.mkdir()
             size = 0
             with p.open("wb") as out:
                 while chunk := f.file.read(1 << 20):
@@ -61,16 +69,38 @@ def _saved(files: list[UploadFile], allowed: set[str] | None = None) -> Iterator
         shutil.rmtree(d, ignore_errors=True)
 
 
-def _run(path: str, ml: bool, profile: str | None) -> Any:
-    from fla.parsers import UnsupportedFormatError
-    from fla.pipeline import analyze_path
+@contextmanager
+def _readable() -> Iterator[None]:
+    """Okunamayan log sunucu hatası (500) değil, istemci hatasıdır (422)."""
+    try:
+        yield
+    except (ValueError, OSError) as exc:
+        raise HTTPException(422, f"Log okunamadı: {exc}") from exc
+
+
+def _check_config(profile: str | None = None) -> None:
+    """Yanlış profil istemcinin, okunamayan ``FLA_CONFIG`` sunucunun hatasıdır; ikisi de log hatası sayılmaz."""
+    import yaml
+
+    from fla.config import load_config
 
     try:
-        return analyze_path(path, profile=profile, ml=ml, use_cache=False)
-    except (UnsupportedFormatError, ValueError) as exc:
-        raise HTTPException(422, f"Log okunamadı: {exc}") from exc
+        load_config(None, profile)
     except KeyError as exc:
-        raise HTTPException(400, f"Geçersiz profil: {exc}") from exc
+        raise HTTPException(400, f"Geçersiz profil: {exc.args[0]}") from exc
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        log.error("FLA_CONFIG kullanılamıyor: %s", exc)
+        raise HTTPException(
+            500, "Sunucunun eşik dosyası (FLA_CONFIG) kullanılamıyor; ayrıntı sunucu günlüğünde."
+        ) from exc
+
+
+def _run(path: str, ml: bool, profile: str | None) -> Any:
+    from fla.pipeline import analyze_path
+
+    _check_config(profile)
+    with _readable():
+        return analyze_path(path, profile=profile, ml=ml, use_cache=False)
 
 
 @app.get("/health")
@@ -110,17 +140,16 @@ def report(
 ) -> Response:
     with _saved([file]) as paths:
         res = _run(paths[0], ml, profile)
-        stem = Path(file.filename or "log").stem
+        kind = "attachment" if format == "pdf" else "inline"
+        name = f"{Path(paths[0]).stem}_rapor.{format}"
+        headers = {"Content-Disposition": content_disposition(kind, name)}
         if format == "pdf":
             from fla.report.pdf import render_pdf
 
-            return Response(render_pdf(res), media_type="application/pdf",
-                            headers={"Content-Disposition": f'attachment; filename="{stem}_rapor.pdf"'})  # fmt: skip
+            return Response(render_pdf(res), media_type="application/pdf", headers=headers)
         from fla.report.html import render_html
 
-        return HTMLResponse(
-            render_html(res), headers={"Content-Disposition": f'inline; filename="{stem}_rapor.html"'}
-        )
+        return HTMLResponse(render_html(res), headers=headers)
 
 
 @app.post("/tlog")
@@ -128,7 +157,7 @@ def tlog(file: Annotated[UploadFile, File(description="Telemetri logu (.tlog)")]
     """Telemetri logu güvenlik denetimi: MAVLink imzalama, MAVLink1, komut kaynakları."""
     from fla.security.tlog_audit import audit_tlog
 
-    with _saved([file], allowed={".tlog"}) as paths:
+    with _saved([file], allowed={".tlog"}) as paths, _readable():
         d = audit_tlog(paths[0]).to_dict()
         d["path"] = file.filename
         return d
@@ -137,14 +166,16 @@ def tlog(file: Annotated[UploadFile, File(description="Telemetri logu (.tlog)")]
 @app.post("/swarm")
 def swarm(
     files: Annotated[list[UploadFile], File(description="En az 2 log")],
-    min_sep: float = Query(3.0, gt=0, description="Minimum güvenli mesafe (m)"),
+    min_sep: float | None = Query(None, gt=0, description="Minimum güvenli mesafe (m); varsayılan 3"),
 ) -> dict[str, Any]:
     if len(files) < 2:
         raise HTTPException(400, "Sürü analizi için en az 2 log gerekli.")
     from fla.swarm.compare import analyze_swarm
 
-    with _saved(files) as paths:
-        names = [Path(f.filename or f"iha{i + 1}").stem for i, f in enumerate(files)]
+    _check_config()
+
+    with _saved(files) as paths, _readable():
+        names = [Path(p).stem for p in paths]
         if len(set(names)) < len(names):
             names = [f"{n}_{i + 1}" for i, n in enumerate(names)]
-        return analyze_swarm(paths, min_sep=min_sep, names=names).to_dict()
+        return analyze_swarm(paths, min_sep=min_sep, names=names, use_cache=False).to_dict()

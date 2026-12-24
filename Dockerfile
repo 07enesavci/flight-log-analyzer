@@ -25,5 +25,9 @@ USER fla
 WORKDIR /data
 VOLUME ["/cache"]
 EXPOSE 8501 8000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD python -c "import urllib.request,sys; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=4)" || exit 1
+# web arayüzü (8501) ya da API (8000): hangisi çalışıyorsa onun sağlık adresi yanıt vermeli
+HEALTHCHECK --interval=30s --timeout=10s --start-period=20s CMD \
+    for u in 8501/_stcore/health 8000/health; do \
+        python -c "import urllib.request; urllib.request.urlopen('http://localhost:$u', timeout=4)" 2>/dev/null && exit 0; \
+    done; exit 1
 CMD ["fla", "web", "--host", "0.0.0.0", "--headless"]

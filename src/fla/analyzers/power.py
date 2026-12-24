@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
-
 from fla.analyzers.base import BaseAnalyzer
 from fla.analyzers.util import airborne_part, altitude_series, fmt_intervals, runs
 from fla.models import Finding, FlightLog, Severity
+
+VCC_NOT_MEASURED_V = 3.0  # kart bu voltajda çalışıp log yazamaz: değer gerçek bir ölçüm değildir
 
 POWR_FLAGS = {8: "çevre birimi aşırı akım", 16: "yüksek güç çıkışı aşırı akım"}
 
@@ -23,7 +23,7 @@ class PowerAnalyzer(BaseAnalyzer):
         c = self.section(cfg, "power")
         pw = log.power
         assert pw is not None
-        if "vcc" not in pw or pw["vcc"].dropna().empty:
+        if "vcc" not in pw or pw["vcc"].dropna().empty or pw["vcc"].median() < VCC_NOT_MEASURED_V:
             return []
         out: list[Finding] = []
         vcc_all = pw["vcc"].astype(float)
@@ -32,7 +32,7 @@ class PowerAnalyzer(BaseAnalyzer):
         vcc = air["vcc"].astype(float)
         sm = vcc.rolling(5, center=True, min_periods=1).median()
         t = sm.index.to_numpy(dtype=float)
-        vmin, vmax = float(c.get("vcc_min", 4.8)), float(c.get("vcc_max", 5.3))
+        vmin, vmax = float(c.get("vcc_min", 4.8)), float(c.get("vcc_max", 5.5))
         bad = (sm < vmin) | (sm > vmax)
         iv = runs(bad.to_numpy(), t, 0.3)
         if iv:
@@ -52,20 +52,21 @@ class PowerAnalyzer(BaseAnalyzer):
                     plot_hint=["power"],
                 )
             )
-        # dalgalanma: yavaş eğilim çıkarıldıktan sonra standart sapma
-        detr = vcc - vcc.rolling(51, center=True, min_periods=1).median()
-        std = float(np.nanstd(detr.to_numpy())) + float(np.nanstd(sm.to_numpy())) * 0.5
-        if std > float(c.get("vcc_std_warn", 0.08)):
+        # dalgalanma: tek örneklik okuma hatalarını dışarıda bırakan tepeden tepeye oynama
+        ripple = float(vcc.quantile(0.995) - vcc.quantile(0.005))
+        limit = float(c.get("vcc_ripple_warn_v", 0.3))
+        if ripple > limit:
             out.append(
                 self.finding(
                     "PWR_VCC_UNSTABLE",
                     Severity.WARNING,
                     "Vcc dalgalı (güç modülü / BEC sorunu)",
-                    f"Vcc dalgalanması σ≈{std:.3f} V (sınır {c.get('vcc_std_warn', 0.08)} V). Kararsız besleme, "
-                    f"zayıf BEC, gevşek konnektör veya yüksek akım çeken çevre birimlerine işaret eder.",
+                    f"Vcc uçuş boyunca tepeden tepeye {ripple:.2f} V oynadı (sınır {limit:.2f} V; 0.10–0.15 V "
+                    f"olağandır). Kararsız besleme, zayıf BEC, gevşek konnektör veya yüksek akım çeken çevre "
+                    f"birimlerine işaret eder.",
                     "Güç modülünü değiştirin veya kaliteli bir BEC kullanın; kartın beslemesine kondansatör "
                     "ekleyin; servo/kamera gibi yükleri ayrı hattan besleyin.",
-                    metrics={"vcc_std": std},
+                    metrics={"vcc_ripple_v": ripple},
                     plot_hint=["power"],
                 )
             )

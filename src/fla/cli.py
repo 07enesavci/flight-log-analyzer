@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import time
 import webbrowser
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +51,10 @@ app.add_typer(cache_app, name="cache")
 console = Console(highlight=False)
 err = Console(stderr=True, highlight=False)
 
+log = logging.getLogger(__name__)
+
 LOG_SUFFIXES = {".bin", ".ulg", ".log"}
+REPORT_SUFFIXES = {".html", ".htm", ".pdf"}
 SEV_STYLE = {"critical": "bold red", "warning": "bold yellow", "info": "cyan"}
 SEV_TR = {"critical": "KRİTİK", "warning": "UYARI", "info": "BİLGİ"}
 
@@ -72,16 +78,86 @@ def main_cb(
 
 
 # ---------------------------------------------------------------------- yardımcılar
+# Dosya adları ve logdan gelen metinler rich işaretlemesi ([red] gibi) içerebilir: ``Text`` olarak yazılırlar.
+def _say(label: str, detail: object = "", style: str = "green", to: Console | None = None) -> None:
+    """``etiket ayrıntı`` satırı: etiket renkli, ayrıntı düz metin ve satır bölünmeden."""
+    (to or console).print(Text.assemble((label, style), f" {detail}" if detail != "" else ""), soft_wrap=True)
+
+
+def _fail(label: str, detail: object = "") -> typer.Exit:
+    """Hata iletisini yazar; ``raise _fail(...)`` komutu izleme dökümü olmadan 1 koduyla bitirir."""
+    _say(label, detail, style="red", to=err)
+    return typer.Exit(1)
+
+
+def _row(table: Table, *cells: Any) -> None:
+    table.add_row(*(Text(c) if isinstance(c, str) else c for c in cells))
+
+
+def _reason(exc: Exception, path: Path | None = None) -> str:
+    """İstisnanın kullanıcıya gösterilecek kısa açıklaması."""
+    if isinstance(exc, OSError) and exc.strerror:
+        return exc.strerror
+    if isinstance(exc, KeyError) and exc.args:  # str(KeyError) iletiyi tırnak içine alır
+        return str(exc.args[0])
+    msg = str(exc)
+    if path is not None:
+        msg = msg.removeprefix(f"{path}: ").removeprefix(f"{path.name}: ")
+    return msg
+
+
+def _print_read_error(path: Path, exc: Exception) -> None:
+    if isinstance(exc, (OSError, ValueError)):
+        _say(f"{path.name}: okunamadı —", _reason(exc, path), style="red", to=err)
+    else:
+        log.debug("%s", path, exc_info=exc)
+        what = f"{type(exc).__name__}: {exc}"
+        _say(f"{path.name}: beklenmeyen hata —", f"{what} (ayrıntı için: fla -v ...)", style="red", to=err)
+
+
+@contextmanager
+def _reading(path: Path) -> Iterator[None]:
+    """Tek dosya okuyan komutlar: bozuk veya eksik dosyada izleme dökümü yerine tek satırlık hata."""
+    try:
+        yield
+    except (typer.Exit, typer.Abort):
+        raise
+    except Exception as exc:
+        _print_read_error(path, exc)
+        raise typer.Exit(1) from exc
+
+
+def _load_cfg(config: Path | None, profile: str | None) -> dict[str, Any]:
+    import yaml
+
+    from fla.config import load_config, unknown_keys
+
+    try:
+        cfg = load_config(config, profile)
+        for name, near in unknown_keys(config):
+            source = config or os.environ.get("FLA_CONFIG")
+            _say(f"{source}:", f"tanınmayan ayar, etkisi yok: {name}" + (f" (geçerli ad: {near})" if near else ""),
+                 style="yellow", to=err)  # fmt: skip
+        return cfg
+    except (OSError, KeyError, ValueError, yaml.YAMLError) as exc:
+        where = f"{config}: " if config and not isinstance(exc, KeyError) else ""
+        raise _fail("Yapılandırma hatası:", where + _reason(exc)) from exc
+
+
 def collect_logs(paths: list[Path]) -> list[Path]:
-    out: list[Path] = []
+    """Klasörleri içlerindeki loglara açar; aynı dosya iki kez verilirse bir kez alınır."""
+    out: dict[Path, Path] = {}
     for p in paths:
         if p.is_dir():
-            out += sorted(f for f in p.rglob("*") if f.suffix.lower() in LOG_SUFFIXES and f.is_file())
+            found = sorted(f for f in p.rglob("*") if f.suffix.lower() in LOG_SUFFIXES and f.is_file())
         elif p.exists():
-            out.append(p)
+            found = [p]
         else:
-            err.print(f"[red]Dosya bulunamadı:[/] {p}")
-    return out
+            _say("Dosya bulunamadı:", p, style="red", to=err)
+            continue
+        for f in found:
+            out.setdefault(f.resolve(), f)
+    return list(out.values())
 
 
 def _fmt_t(t: float | None) -> str:
@@ -91,12 +167,14 @@ def _fmt_t(t: float | None) -> str:
 
 
 def print_result(result: Any, show_info: bool = True) -> None:
+    from fla.narrative import ml_note
+
     log = result.log
     color = {"İyi": "green", "Dikkat": "yellow", "Kötü": "red"}[result.score_label]
     s = result.summary
     head = Text()
     head.append(f"{Path(log.source_path).name}\n", style="bold")
-    head.append(f"{log.autopilot} {log.vehicle_type} · {log.firmware_version or 'sürüm ?'}\n", style="dim")
+    head.append(f"{log.vehicle_label} · {log.firmware_version or 'sürüm bilinmiyor'}\n", style="dim")
     head.append("Sağlık skoru: ")
     head.append(f"{result.score}/100 ({result.score_label})", style=f"bold {color}")
     c = result.counts()
@@ -121,16 +199,18 @@ def print_result(result: Any, show_info: bool = True) -> None:
         for f in findings:
             sev = f.severity.value
             title = f.title if f.category != "security" else f"[güvenlik] {f.title}"
-            t.add_row(Text(SEV_TR[sev], style=SEV_STYLE[sev]), f.code, Text(title), _fmt_t(f.t_start))
+            _row(t, Text(SEV_TR[sev], style=SEV_STYLE[sev]), f.code, title, _fmt_t(f.t_start))
         console.print(t)
     else:
         console.print("[green]Bulgu yok — tüm kontroller geçti.[/]")
     sec = result.security or {}
     if sec and sec.get("warning", 0) + sec.get("critical", 0) > 0:
         console.print(f"[bold]Güvenlik risk seviyesi:[/] {sec['risk_level']} [dim]({sec['note']})[/]")
+    if note := ml_note(result):
+        console.print(Text(f"ML ({(result.anomaly or {}).get('model', '')}): {note}", style="dim"))
     if result.analyzers_skipped:
         skipped = ", ".join(f"{k} ({v})" for k, v in result.analyzers_skipped.items())
-        console.print(f"[dim]Atlanan modüller: {skipped}[/]")
+        console.print(Text(f"Atlanan modüller: {skipped}", style="dim"))
 
 
 def _severity_rank(level: str) -> int:
@@ -143,7 +223,9 @@ def analyze(
     logs: list[Path] = typer.Argument(..., help="Log dosyaları veya klasörler (.bin, .ulg, .log)."),
     out: Path | None = typer.Option(None, "--out", "-o", help="Rapor dosyası (tek log) veya klasörü."),
     json_out: bool = typer.Option(
-        False, "--json", help="Sonucu JSON olarak stdout'a yaz (terminal tablosu yerine)."
+        False,
+        "--json",
+        help="Sonucu JSON olarak stdout'a yaz (terminal tablosu yerine). Klasör veya birden fazla log verilirse liste.",
     ),
     pdf: bool = typer.Option(False, "--pdf", help="HTML'e ek olarak PDF rapor üret."),
     no_report: bool = typer.Option(False, "--no-report", help="HTML rapor üretme (yalnızca terminal)."),
@@ -163,63 +245,60 @@ def analyze(
         False, "--cdn", help="Plotly'yi CDN'den yükle (daha küçük HTML, internet gerekir)."
     ),
     fail_on: str | None = typer.Option(
-        None, "--fail-on", help="Bu seviyede bulgu varsa çıkış kodu 2 (CI için): warning | critical."
+        None,
+        "--fail-on",
+        help="Bu seviyede (veya üstünde) bulgu varsa çıkış kodu 2, okunamayan log varsa 1 (CI için): warning | critical.",
     ),
 ) -> None:
     """Log(lar)ı analiz eder: terminal özeti + HTML (isteğe bağlı PDF/JSON) rapor."""
-    from fla.config import load_config
-    from fla.parsers import UnsupportedFormatError
+    from fla.analyzers import get_analyzers
     from fla.pipeline import analyze_path
 
     files = collect_logs(logs)
     if not files:
-        err.print("[red]Analiz edilecek log bulunamadı[/] (desteklenen uzantılar: .bin, .log, .ulg).")
-        raise typer.Exit(1)
+        raise _fail("Analiz edilecek log bulunamadı", "(desteklenen uzantılar: .bin, .log, .ulg).")
     if fail_on and fail_on not in ("warning", "critical"):
-        err.print("[red]--fail-on yalnızca 'warning' veya 'critical' olabilir.[/]")
-        raise typer.Exit(1)
+        raise _fail("--fail-on yalnızca 'warning' veya 'critical' olabilir.")
     try:
-        cfg = load_config(config, profile)
-    except (FileNotFoundError, KeyError, ValueError) as exc:
-        err.print(f"[red]Yapılandırma hatası:[/] {exc}")
-        raise typer.Exit(1) from exc
+        get_analyzers(only, exclude)
+    except KeyError as exc:
+        raise _fail("Hata:", _reason(exc)) from exc
+    cfg = _load_cfg(config, profile)
+    multi = len(files) > 1
+    if multi and not no_report and _is_report_file(out):
+        raise _fail("Birden fazla log tek rapor dosyasına yazılamaz:", "--out için bir klasör verin.")
+    pdf = pdf or (out is not None and _is_report_file(out) and out.suffix.lower() == ".pdf")
 
     results_json = []
     worst = -1
-    multi = len(files) > 1
-    for path in files:
+    unread = unwritten = 0
+    for path, html_path in zip(files, _report_paths(files, out), strict=True):
         try:
             with Progress(
                 SpinnerColumn(), TextColumn("[bold blue]{task.description}"), BarColumn(), TimeElapsedColumn(),
                 console=err, transient=True, disable=json_out or not err.is_terminal,
             ) as prog:  # fmt: skip
-                task = prog.add_task(f"{path.name}: okunuyor", total=1.0)
+                task = prog.add_task(escape(f"{path.name}: okunuyor"), total=1.0)
 
                 def progress(
                     msg: str, frac: float, _task: Any = task, _prog: Any = prog, _p: Path = path
                 ) -> None:
-                    _prog.update(_task, completed=frac, description=f"{_p.name}: {msg}")
+                    _prog.update(_task, completed=frac, description=escape(f"{_p.name}: {msg}"))
 
                 result = analyze_path(
                     str(path), config_path=str(config) if config else None, profile=profile,
                     use_cache=not no_cache, ml=ml, only=only or None, exclude=exclude or None, progress=progress,
                 )  # fmt: skip
-        except KeyError as exc:  # bilinmeyen modül adı (--only/--exclude)
-            err.print(f"[red]Hata:[/] {escape(str(exc))}")
-            raise typer.Exit(1) from exc
-        except (UnsupportedFormatError, FileNotFoundError, ValueError) as exc:
-            msg = str(exc).removeprefix(f"{path}: ").removeprefix(f"{path.name}: ")
-            err.print(f"[red]{path.name}: okunamadı —[/] {escape(msg)}")
-            if not multi:
-                raise typer.Exit(1) from exc
+        except Exception as exc:  # bir logun hatası kalan logları durdurmasın
+            _print_read_error(path, exc)
+            unread += 1
             continue
 
         llm_text, llm_model = None, None
         if llm:
             llm_text, llm_model = _llm_summary(result, model)
 
-        for f in result.health_findings:
-            worst = max(worst, _severity_rank(f.severity.value))
+        worst = max([worst, *(_severity_rank(f.severity.value) for f in result.findings)])
 
         if json_out:
             d = result.to_dict()
@@ -242,38 +321,77 @@ def analyze(
                         console.print(f"  {i}. {escape(r)}")
 
         if not no_report:
-            html_path = _report_path(path, out, multi, ".html")
             from fla.report.html import write_html
 
-            write_html(result, html_path, cfg=cfg, llm_summary=llm_text, llm_model=llm_model, offline=not cdn)
-            if not json_out:
-                console.print(f"[green]HTML rapor:[/] {html_path}")
-            if pdf:
-                from fla.report.pdf import write_pdf
-
-                pdf_path = html_path.with_suffix(".pdf")
-                write_pdf(result, pdf_path, cfg=cfg, llm_summary=llm_text)
+            try:
+                write_html(
+                    result, html_path, cfg=cfg, llm_summary=llm_text, llm_model=llm_model, offline=not cdn
+                )
                 if not json_out:
-                    console.print(f"[green]PDF rapor:[/] {pdf_path}")
-            if open_report:
-                webbrowser.open(html_path.resolve().as_uri())
+                    _say("HTML rapor:", html_path)
+                if pdf:
+                    from fla.report.pdf import write_pdf
+
+                    pdf_path = html_path.with_suffix(".pdf")
+                    write_pdf(result, pdf_path, cfg=cfg, llm_summary=llm_text)
+                    if not json_out:
+                        _say("PDF rapor:", pdf_path)
+            except OSError as exc:
+                hint = "Başka bir konum için --out, raporsuz analiz için --no-report kullanın."
+                _say("Rapor yazılamadı:", f"{html_path} ({_reason(exc)}). {hint}", style="red", to=err)
+                unwritten += 1
+            else:
+                if open_report:
+                    webbrowser.open(html_path.resolve().as_uri())
         if not json_out and multi:
             console.rule(style="dim")
 
-    if json_out:
-        payload = results_json[0] if len(results_json) == 1 else results_json
+    if json_out and (results_json or multi):
+        # biçim yalnızca isteğe bağlıdır: klasör/çoklu istekte tek log okunabilse de liste
+        as_list = len(logs) > 1 or any(p.is_dir() for p in logs)
+        payload = results_json if as_list else results_json[0]
         sys.stdout.buffer.write(json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
+    if unread and multi:
+        _say(f"{len(files)} logdan {unread} tanesi okunamadı.", style="yellow", to=err)
     if fail_on and worst >= _severity_rank(fail_on):
         raise typer.Exit(2)
+    if unwritten or unread == len(files) or (unread and fail_on):
+        raise typer.Exit(1)
 
 
-def _report_path(log_path: Path, out: Path | None, multi: bool, suffix: str) -> Path:
-    name = f"{log_path.stem}_rapor{suffix}"
-    if out is None:
-        return log_path.with_name(name)
-    if multi or out.is_dir() or out.suffix == "":
-        return out / name
-    return out.with_suffix(suffix)
+def _is_report_file(out: Path | None) -> bool:
+    """``--out`` bir rapor dosyası mı (yoksa klasör mü)?"""
+    return out is not None and out.suffix.lower() in REPORT_SUFFIXES and not out.is_dir()
+
+
+def _report_paths(files: list[Path], out: Path | None) -> list[Path]:
+    """Her log için HTML rapor yolu; hiçbir rapor aynı çalıştırmadaki başka bir raporun üzerine yazılmaz.
+
+    Aynı ada düşen loglar önce klasör adıyla (``--out`` altında ``a/ucus.bin`` ve ``b/ucus.bin``), sonra
+    uzantıyla (``ucus.bin`` ve ``ucus.ulg``), gerekirse sıra numarasıyla ayrılır.
+    """
+    if out is not None and len(files) == 1 and _is_report_file(out):
+        return [out.with_suffix(".html") if out.suffix.lower() == ".pdf" else out]
+    stems = [f.stem for f in files]
+
+    def clashes() -> list[list[int]]:  # Windows/macOS'ta büyük-küçük harf farkı aynı dosyadır
+        groups: dict[str, list[int]] = {}
+        for i, f in enumerate(files):
+            groups.setdefault(str((out or f.parent) / stems[i]).casefold(), []).append(i)
+        return [g for g in groups.values() if len(g) > 1]
+
+    for group in clashes():
+        if len({files[i].resolve().parent for i in group}) > 1:
+            for i in group:
+                stems[i] = f"{files[i].resolve().parent.name}_{stems[i]}"
+    for group in clashes():
+        for i in group:
+            stems[i] += "_" + files[i].suffix[1:]
+    while left := clashes():
+        for group in left:
+            for n, i in enumerate(group[1:], 2):
+                stems[i] += f"_{n}"
+    return [(out or f.parent) / f"{stem}_rapor.html" for f, stem in zip(files, stems, strict=True)]
 
 
 def _llm_summary(result: Any, model: str | None) -> tuple[str | None, str | None]:
@@ -286,7 +404,7 @@ def _llm_summary(result: Any, model: str | None) -> tuple[str | None, str | None
             text = summarize(result, client)
         return text, client.model
     except LLMUnavailableError as exc:
-        err.print(f"[yellow]LLM kullanılamadı:[/] {exc} — şablon tabanlı özet kullanılıyor.")
+        _say("LLM kullanılamadı:", f"{exc} — şablon tabanlı özet kullanılıyor.", style="yellow", to=err)
         return None, None
 
 
@@ -299,9 +417,10 @@ def info(
     from fla.parsers import load_log
     from fla.summary import flight_summary
 
-    flight = load_log(str(log), use_cache=not no_cache)
-    s = flight_summary(flight)
-    t = Table(title=log.name, show_header=False, title_style="bold")
+    with _reading(log):
+        flight = load_log(str(log), use_cache=not no_cache)
+        s = flight_summary(flight)
+    t = Table(title=Text(log.name), show_header=False, title_style="bold")
     t.add_column(style="bold")
     t.add_column()
     rows = [
@@ -322,7 +441,7 @@ def info(
     if flight.meta.get("bad_bytes"):
         rows.append(("Bozuk bayt", str(flight.meta["bad_bytes"])))
     for k, v in rows:
-        t.add_row(k, v)
+        _row(t, k, v)
     console.print(t)
     counts = flight.meta.get("message_counts") or {}
     if counts:
@@ -330,10 +449,10 @@ def info(
         mt.add_column("Tip")
         mt.add_column("Adet", justify="right")
         for k, v in sorted(counts.items(), key=lambda kv: -kv[1])[:40]:
-            mt.add_row(k, str(v))
+            _row(mt, k, str(v))
         console.print(mt)
     if s.get("modes"):
-        console.print("Modlar: " + ", ".join(f"{m['mode']} ({_fmt_t(m['duration_s'])})" for m in s["modes"]))
+        _say("Modlar:", ", ".join(f"{m['mode']} ({_fmt_t(m['duration_s'])})" for m in s["modes"]), style="")
 
 
 @app.command()
@@ -345,13 +464,14 @@ def params(
     """Log'daki parametreleri ve uçuş sırasında değişenleri listeler."""
     from fla.parsers import load_log
 
-    flight = load_log(str(log))
+    with _reading(log):
+        flight = load_log(str(log))
     if changes:
         t = Table(title="Uçuşta değişen parametreler", header_style="bold")
         for c in ("Zaman", "Parametre", "Eski", "Yeni"):
             t.add_column(c)
         for p in flight.param_changes:
-            t.add_row(_fmt_t(p["t"]), p["name"], f"{p['old']:g}", f"{p['new']:g}")
+            _row(t, _fmt_t(p["t"]), p["name"], f"{p['old']:g}", f"{p['new']:g}")
         console.print(t if flight.param_changes else "[dim]Uçuşta parametre değişikliği yok.[/]")
         return
     t = Table(header_style="bold")
@@ -360,7 +480,7 @@ def params(
     for k in sorted(flight.params):
         if grep and grep.upper() not in k.upper():
             continue
-        t.add_row(k, f"{flight.params[k]:g}")
+        _row(t, k, f"{flight.params[k]:g}")
     console.print(t)
 
 
@@ -377,25 +497,27 @@ def demo(
     swarm_demo: bool = typer.Option(False, "--swarm", help="3 araçlı sürü demosu da üret (klasör/swarm)."),
 ) -> None:
     """Etiketli örnek loglar üretir (SITL gerekmez) ve analiz eder — aracı denemenin en hızlı yolu."""
-    from fla.sim.scenarios import SCENARIOS, generate_all
+    from fla.sim.scenarios import generate_all, select_scenarios
 
+    try:
+        chosen = select_scenarios(scenario)
+    except KeyError as exc:
+        raise _fail("Hata:", _reason(exc)) from exc
     if swarm_demo:
         from fla.sim.swarm import generate_swarm
 
         sp = generate_swarm(directory / "swarm", seed=seed)
-        console.print(f"[green]Sürü demosu:[/] {sp[0].parent}  →  fla swarm {sp[0].parent} --open")
+        _say("Sürü demosu:", f"{sp[0].parent}  →  fla swarm {sp[0].parent} --open")
 
     paths = generate_all(directory, seed=seed, names=scenario or None)
     if px4:
         from fla.sim.ulog_writer import write_ulg
 
-        for s in SCENARIOS:
-            if scenario and s.name not in scenario and str(s.id) not in scenario:
-                continue
+        for s in chosen:
             p = directory / f"{s.id:02d}_{s.name}.ulg"
             write_ulg(s.simulate(seed), str(p))
             paths.append(p)
-    console.print(f"[green]{len(paths)} log üretildi:[/] {directory.resolve()}")
+    _say(f"{len(paths)} log üretildi:", directory.resolve())
     if not run:
         return
     from fla.pipeline import analyze_path
@@ -413,7 +535,7 @@ def demo(
         color = {"İyi": "green", "Dikkat": "yellow", "Kötü": "red"}[r.score_label]
         t.add_row(p.name, Text(str(r.score), style=color), ", ".join(codes) or "-", ", ".join(exp) or "-")
     console.print(t)
-    console.print("Bir raporu görmek için: [bold]fla analyze " + str(paths[0]) + " --open[/]")
+    _say("Bir raporu görmek için:", f"fla analyze {paths[0]} --open", style="")
 
 
 @app.command()
@@ -445,11 +567,10 @@ def dataset(
                 directory, seeds=range(seeds), names=scenario or None, px4=px4,
                 progress=lambda m: st.update(f"Veri seti üretiliyor: {m}"),
             )  # fmt: skip
-    except KeyError as e:
-        err.print(f"[red]Hata:[/] {escape(str(e.args[0]))}")
-        raise typer.Exit(1) from None
+    except KeyError as exc:
+        raise _fail("Hata:", _reason(exc)) from exc
     n_files = sum(len(e["files"]) for e in man["entries"])
-    console.print(f"[green]{n_files} log + labels.json yazıldı:[/] {Path(directory).resolve()}")
+    _say(f"{n_files} log + labels.json yazıldı:", Path(directory).resolve())
 
 
 @app.command("analyzers")
@@ -469,13 +590,19 @@ def list_analyzers() -> None:
 @app.command()
 def swarm(
     logs: list[Path] = typer.Argument(..., help="Sürüdeki her İHA'nın logu."),
-    min_sep: float = typer.Option(3.0, "--min-sep", help="Minimum güvenli ayrılma mesafesi (m)."),
+    min_sep: float | None = typer.Option(
+        None,
+        "--min-sep",
+        help="Minimum güvenli ayrılma mesafesi (m). Varsayılan: swarm.min_separation_m (3).",
+    ),
     out: Path = typer.Option(Path("filo_raporu.html"), "--out", "-o", help="Filo raporu (HTML)."),
     formation: Path | None = typer.Option(
         None, "--formation", help="Hedef formasyon dosyası (JSON, isteğe bağlı)."
     ),
     json_out: bool = typer.Option(False, "--json", help="Sonucu JSON olarak yaz."),
     open_report: bool = typer.Option(False, "--open", help="Raporu tarayıcıda aç."),
+    config: Path | None = typer.Option(None, "--config", "-c", help="Kendi eşik dosyanız (YAML)."),
+    profile: str | None = typer.Option(None, "--profile", "-p", help="Araç profili: small, large, liion..."),
 ) -> None:
     """Çoklu İHA (sürü) analizi: zaman senkronizasyonu, araçlar arası mesafe, ayrılma ihlali, filo sağlığı."""
     from fla.swarm.compare import analyze_swarm
@@ -483,12 +610,16 @@ def swarm(
 
     files = collect_logs(logs)
     if len(files) < 2:
-        err.print("[red]Sürü analizi için en az 2 log gerekli.[/]")
-        raise typer.Exit(1)
-    with console.status("Loglar okunuyor ve senkronize ediliyor..."):
-        res = analyze_swarm(
-            [str(f) for f in files], min_sep=min_sep, formation_path=str(formation) if formation else None
-        )
+        raise _fail("Sürü analizi için en az 2 farklı log gerekli.")
+    cfg = _load_cfg(config, profile)
+    try:
+        with console.status("Loglar okunuyor ve senkronize ediliyor..."):
+            res = analyze_swarm(
+                [str(f) for f in files], min_sep=min_sep, cfg=cfg,
+                formation_path=str(formation) if formation else None,
+            )  # fmt: skip
+    except (OSError, ValueError) as exc:
+        raise _fail("Sürü analizi yapılamadı:", _reason(exc)) from exc
     if json_out:
         sys.stdout.buffer.write(
             json.dumps(res.to_dict(), ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
@@ -498,21 +629,26 @@ def swarm(
         for c in ("İHA", "Skor", "Kritik", "Uyarı", "Senkron"):
             t.add_column(c)
         for v in res.vehicles:
-            t.add_row(v["name"], str(v["score"]), str(v["critical"]), str(v["warning"]), v["sync"])
+            _row(t, v["name"], str(v["score"]), str(v["critical"]), str(v["warning"]), v["sync"])
         console.print(t)
-        console.print(f"En zayıf halka: [bold red]{res.weakest}[/]")
+        console.print(Text.assemble("En zayıf halka: ", (res.weakest, "bold red")))
         md = res.min_distance
         if md is not None:
-            style = "red" if md < min_sep else "green"
-            console.print(f"Minimum araçlar arası mesafe: [{style}]{md:.1f} m[/] ({res.min_pair})")
+            style = "red" if md < res.min_sep else "green"
+            console.print(
+                Text.assemble("Minimum araçlar arası mesafe: ", (f"{md:.1f} m", style), f" ({res.min_pair})")
+            )
         for f in res.findings:
             console.print(
                 f"[{SEV_STYLE[f.severity.value]}]{SEV_TR[f.severity.value]}[/] {escape(f.title)}: "
                 f"{escape(f.description)}"
             )
-    write_swarm_html(res, out)
+    try:
+        write_swarm_html(res, out)
+    except OSError as exc:
+        raise _fail("Rapor yazılamadı:", f"{out} ({_reason(exc)}).") from exc
     if not json_out:
-        console.print(f"[green]Filo raporu:[/] {out}")
+        _say("Filo raporu:", out)
     if open_report:
         webbrowser.open(out.resolve().as_uri())
 
@@ -521,36 +657,42 @@ def swarm(
 def compare(
     before: Path = typer.Argument(..., help="Önceki uçuş (ör. PID değişikliği öncesi)."),
     after: Path = typer.Argument(..., help="Sonraki uçuş."),
-    json_out: bool = typer.Option(False, "--json"),
+    json_out: bool = typer.Option(False, "--json", help="Sonucu JSON olarak yaz."),
+    config: Path | None = typer.Option(None, "--config", "-c", help="Kendi eşik dosyanız (YAML)."),
+    profile: str | None = typer.Option(None, "--profile", "-p", help="Araç profili: small, large, liion..."),
 ) -> None:
     """İki uçuşu karşılaştırır: skor, metrikler, bulgular ve parametre farkları (öncesi/sonrası)."""
-    from fla.compare import compare_results
+    from fla.compare import compare_results, fmt_value
     from fla.pipeline import analyze_path
 
-    ra, rb = analyze_path(str(before)), analyze_path(str(after))
-    cmp = compare_results(ra, rb)
+    cfg = _load_cfg(config, profile)  # yapılandırma hatası, log hatası gibi görünmesin
+    cfg_path = str(config) if config else None
+    with _reading(before):
+        ra = analyze_path(str(before), config_path=cfg_path, profile=profile)
+    with _reading(after):
+        rb = analyze_path(str(after), config_path=cfg_path, profile=profile)
+    cmp = compare_results(ra, rb, cfg)
     if json_out:
         sys.stdout.buffer.write(json.dumps(cmp, ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
         return
     console.print(Panel(f"Skor: {cmp['score_before']} → {cmp['score_after']} ({cmp['score_delta']:+d})",
-                        title=f"{before.name} → {after.name}", expand=False))  # fmt: skip
-    if cmp["resolved"]:
-        console.print("[green]Giderilen bulgular:[/] " + ", ".join(cmp["resolved"]))
-    if cmp["new"]:
-        console.print("[red]Yeni bulgular:[/] " + ", ".join(cmp["new"]))
+                        title=Text(f"{before.name} → {after.name}"), expand=False))  # fmt: skip
+    for key, label in (("resolved", "[green]Giderilen bulgular:[/]"), ("new", "[red]Yeni bulgular:[/]")):
+        if cmp[key]:
+            console.print(f"{label} " + "; ".join(escape(f"{cmp['titles'][c]} ({c})") for c in cmp[key]))
     t = Table(title="Metrik değişimleri", header_style="bold")
     for c in ("Metrik", "Önce", "Sonra", "Değişim"):
         t.add_column(c)
     for m in cmp["metrics"]:
-        t.add_row(escape(m["name"]), f"{m['before']:.3g}", f"{m['after']:.3g}", m["change"])
+        _row(t, m["name"], fmt_value(m["before"]), fmt_value(m["after"]), m["change"])
     console.print(t)
     if cmp["param_diff"]:
         pt = Table(title="Parametre farkları", header_style="bold")
         for c in ("Parametre", "Önce", "Sonra"):
             pt.add_column(c)
         for p in cmp["param_diff"][:40]:
-            pt.add_row(p["name"], f"{p['before']:g}" if p["before"] is not None else "-",
-                       f"{p['after']:g}" if p["after"] is not None else "-")  # fmt: skip
+            _row(pt, p["name"], f"{p['before']:g}" if p["before"] is not None else "-",
+                 f"{p['after']:g}" if p["after"] is not None else "-")  # fmt: skip
         console.print(pt)
 
 
@@ -559,11 +701,14 @@ def tlog(
     path: Path = typer.Argument(..., exists=True, dir_okay=False, help="Telemetri logu (.tlog)."),
     json_out: bool = typer.Option(False, "--json", help="Sonucu JSON olarak yaz."),
     show_commands: bool = typer.Option(False, "--commands", "-c", help="Tüm komutları listele."),
+    config: Path | None = typer.Option(None, "--config", help="Kendi eşik dosyanız (YAML)."),
 ) -> None:
     """Telemetri logu (.tlog) güvenlik denetimi: MAVLink imzalama, MAVLink1, komut kaynakları."""
     from fla.security.tlog_audit import audit_tlog
 
-    a = audit_tlog(path)
+    cfg = _load_cfg(config, None)
+    with _reading(path):
+        a = audit_tlog(path, cfg)
     if json_out:
         sys.stdout.buffer.write(json.dumps(a.to_dict(), ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
         return
@@ -670,6 +815,16 @@ def live(
     baud: int = typer.Option(57600, "--baud", "-b", help="Seri port hızı."),
     duration: float | None = typer.Option(None, "--duration", "-d", help="Bu kadar saniye sonra dur."),
     record: Path | None = typer.Option(None, "--record", "-r", help="Akışı .tlog olarak kaydet."),
+    request_hz: int | None = typer.Option(
+        None,
+        "--request-hz",
+        min=1,
+        max=50,
+        help="Veri akışlarını araçtan bu hızda iste (ArduPilot'a doğrudan bağlanırken; araca paket gönderir).",
+    ),
+    cells: int | None = typer.Option(
+        None, "--cells", min=1, max=24, help="Bataryanın hücre sayısı (ör. 6S için 6); verilmezse bulunur."
+    ),
     json_out: bool = typer.Option(
         False, "--json", help="Her uyarıyı bir JSON satırı olarak yaz (panel yok)."
     ),
@@ -677,10 +832,30 @@ def live(
     profile: str | None = typer.Option(None, "--profile", "-p", help="Araç profili: small, large, liion..."),
 ) -> None:
     """Canlı MAVLink telemetrisini izler: titreşim, batarya, GPS, EKF, ESC, doyum, bağlantı kaybı uyarıları."""
-    from fla.config import load_config
     from fla.live import run
 
-    cfg = load_config(config, profile)
+    cfg = _load_cfg(config, profile)
+    if cells is not None:
+        cfg = {**cfg, "battery": {**cfg["battery"], "cells": cells}}
+    try:
+        mon = _run_live(run, connection, json_out, cfg=cfg, baud=baud, duration_s=duration,
+                        record=str(record) if record else None, request_hz=request_hz)  # fmt: skip
+    except ImportError as exc:
+        raise _fail("Seri bağlantı için pyserial gerekli:", f"pip install pyserial ({exc})") from exc
+    except (OSError, ValueError) as exc:
+        raise _fail(f"{connection}: bağlantı hatası —", _reason(exc)) from exc
+    if not json_out:
+        n = {s: sum(a.severity.value == s for a in mon.alerts) for s in ("critical", "warning")}
+        console.print(
+            f"{mon.state.get('packets', 0)} paket işlendi · {n['critical']} kritik, {n['warning']} uyarı"
+        )
+        if record:
+            _say("Kayıt:", f"{record} (sonra: fla tlog {record})", style="")
+    if any(a.severity.value == "critical" for a in mon.alerts):
+        raise typer.Exit(2)
+
+
+def _run_live(run: Any, connection: str, json_out: bool, **options: Any) -> Any:
     if json_out:
 
         def emit(mon: Any, new: list[Any]) -> None:
@@ -688,37 +863,21 @@ def live(
                 sys.stdout.buffer.write(json.dumps(a.to_dict(), ensure_ascii=False).encode("utf-8") + b"\n")
                 sys.stdout.flush()
 
-        mon = run(
-            connection,
-            cfg,
-            baud=baud,
-            duration_s=duration,
-            record=str(record) if record else None,
-            on_update=emit,
-        )
-    else:
-        from rich.live import Live
+        return run(connection, on_update=emit, **options)
+    from rich.live import Live
 
-        last = [0.0]
-        with Live(console=console, refresh_per_second=4, transient=False) as lv:
+    last = [0.0]
+    with Live(console=console, refresh_per_second=4, transient=False) as lv:
 
-            def update(mon: Any, new: list[Any]) -> None:
-                now = time.monotonic()
-                if new or now - last[0] > 0.25:
-                    last[0] = now
-                    lv.update(_live_panel(mon, connection))
+        def update(mon: Any, new: list[Any]) -> None:
+            now = time.monotonic()
+            if new or now - last[0] > 0.25:
+                last[0] = now
+                lv.update(_live_panel(mon, connection))
 
-            mon = run(connection, cfg, baud=baud, duration_s=duration, record=str(record) if record else None,
-                      on_update=update)  # fmt: skip
-            lv.update(_live_panel(mon, connection))
-        n = {s: sum(a.severity.value == s for a in mon.alerts) for s in ("critical", "warning")}
-        console.print(
-            f"{mon.state.get('packets', 0)} paket işlendi · {n['critical']} kritik, {n['warning']} uyarı"
-        )
-        if record:
-            console.print(f"Kayıt: {record} (sonra: fla tlog {record})")
-    if any(a.severity.value == "critical" for a in mon.alerts):
-        raise typer.Exit(2)
+        mon = run(connection, on_update=update, **options)
+        lv.update(_live_panel(mon, connection))
+    return mon
 
 
 # ---------------------------------------------------------------------- LLM
@@ -733,13 +892,14 @@ def ask(
     from fla.llm.prompts import answer_question
     from fla.pipeline import analyze_path
 
-    result = analyze_path(str(log))
+    with _reading(log):
+        result = analyze_path(str(log))
     try:
         client = OllamaClient(model=model)
         with console.status("Yanıt hazırlanıyor..."):
             text = answer_question(result, question, client)
     except LLMUnavailableError as exc:
-        err.print(f"[red]LLM kullanılamıyor:[/] {exc}")
+        _say("LLM kullanılamıyor:", exc, style="red", to=err)
         err.print("Kurulum: https://ollama.com → [bold]ollama pull qwen2.5:7b[/]")
         raise typer.Exit(1) from exc
     console.print(Panel(Text(text), title=f"Yanıt ({client.model})", border_style="blue"))
@@ -761,20 +921,24 @@ def ml_train(
 
     files = collect_logs(logs)
     if not files:
-        err.print("[red]Eğitim için log bulunamadı.[/]")
-        raise typer.Exit(1)
-    with console.status(f"{len(files)} log ile {model_type} eğitiliyor..."):
-        path, info_ = train_from_logs([str(f) for f in files], model_type=model_type, out=out)
-    console.print(
-        f"[green]Model kaydedildi:[/] {path}  ({info_['n_windows']} pencere, {info_['n_features']} öznitelik)"
-    )
+        raise _fail("Eğitim için log bulunamadı.")
+    try:
+        with console.status(escape(f"{len(files)} log ile {model_type} eğitiliyor...")):
+            path, info_ = train_from_logs([str(f) for f in files], model_type=model_type, out=out)
+    except (ImportError, OSError, ValueError) as exc:
+        raise _fail("Model eğitilemedi:", _reason(exc)) from exc
+    for name, why in info_["skipped"].items():
+        _say(
+            f"{Path(name).name}: atlandı —", why.removeprefix(f"{Path(name).name}: "), style="yellow", to=err
+        )
+    _say("Model kaydedildi:", f"{path}  ({info_['n_windows']} pencere, {info_['n_features']} öznitelik)")
     if out is None:
-        console.print(f"[dim]Varsayılan model konumu: {default_model_path(model_type)}[/]")
+        _say("Varsayılan model konumu:", default_model_path(model_type), style="dim")
 
 
 @ml_app.command("evaluate")
 def ml_evaluate(
-    seeds: int = typer.Option(3, help="Her senaryo için tohum sayısı."),
+    seeds: int = typer.Option(3, min=1, help="Her senaryo için tohum sayısı."),
     out: Path | None = typer.Option(None, "--out", "-o", help="Sonuçları JSON olarak kaydet."),
     models: str = typer.Option(
         "iforest,autoencoder", "--models", help="Virgülle ayrılmış ML modelleri (ilki hibritte kullanılır)."
@@ -787,14 +951,12 @@ def ml_evaluate(
     mts = tuple(m.strip() for m in models.split(",") if m.strip())
     bad = [m for m in mts if m not in MODEL_TYPES]
     if not mts or bad:
-        err.print(f"[red]Bilinmeyen model:[/] {', '.join(bad) or '-'} (seçenekler: {', '.join(MODEL_TYPES)})")
-        raise typer.Exit(1)
+        raise _fail("Bilinmeyen model:", f"{', '.join(bad) or '-'} (seçenekler: {', '.join(MODEL_TYPES)})")
     try:
         with console.status("Senaryolar üretiliyor ve değerlendiriliyor (birkaç dakika sürebilir)..."):
             res = evaluate(n_seeds=seeds, model_types=mts)
     except ImportError as exc:
-        err.print(f"[red]{escape(str(exc))}[/]")
-        raise typer.Exit(1) from exc
+        raise _fail(str(exc)) from exc
     t = Table(title="Arıza tespiti karşılaştırması", header_style="bold")
     for c in ("Yöntem", "Precision", "Recall", "F1", "Ort. gecikme (s)", "Normal uçuşta yanlış alarm"):
         t.add_column(c)
@@ -804,51 +966,66 @@ def ml_evaluate(
                   f"{lat:.1f}" if lat is not None else "-", f"%{100 * m['false_alarm_rate']:.1f}")  # fmt: skip
     console.print(t)
     if out:
+        out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
-        console.print(f"[green]Kaydedildi:[/] {out}")
+        _say("Kaydedildi:", out)
 
 
 # ---------------------------------------------------------------------- web / api
+def _needs_python(what: str, extra: str) -> None:
+    """Python gerektirmeyen pakette (PyInstaller) bulunmayan sunucular için açıklama yazıp çıkar."""
+    if getattr(sys, "frozen", False):
+        err.print(
+            f"[yellow]{what} Python gerektirmeyen paket sürümünde yok.[/] Raporlar için [bold]fla analyze LOG --open[/] "
+            f'kullanın. {what} için Python ile kurun: pip install -e ".\\[{extra}]"'
+        )
+        raise typer.Exit(1)
+
+
 @app.command()
 def web(
-    port: int = typer.Option(8501, help="Port."),
+    port: int = typer.Option(8501, min=1, max=65535, help="Port."),
     host: str = typer.Option("localhost", help="Adres (ağdan erişim için 0.0.0.0)."),
     headless: bool = typer.Option(False, "--headless", help="Tarayıcıyı otomatik açma (sunucu/Docker)."),
 ) -> None:
     """Web arayüzünü (Streamlit) başlatır."""
     import subprocess
 
-    if getattr(sys, "frozen", False):  # PyInstaller paketi (Python gerektirmeyen sürüm)
-        err.print(
-            "[yellow]Web arayüzü Python gerektirmeyen paket sürümünde yok.[/] Raporlar için [bold]fla analyze LOG --open[/] "
-            'kullanın; web arayüzü için Python ile kurun: pip install -e ".\\[web]"'
-        )
-        raise typer.Exit(1)
+    _needs_python("Web arayüzü", "web")
     try:
         import streamlit  # noqa: F401
     except ImportError as exc:
         err.print('[red]Streamlit kurulu değil:[/] pip install -e ".\\[web]"')
         raise typer.Exit(1) from exc
+    _load_cfg(None, None)  # hatalı FLA_CONFIG sayfada değil, başlarken bildirilsin
     app_path = Path(__file__).parent / "web" / "streamlit_app.py"
     console.print(f"Web arayüzü: [bold]http://{host}:{port}[/]  (durdurmak için Ctrl+C)")
-    subprocess.run(
-        [sys.executable, "-m", "streamlit", "run", str(app_path), "--server.port", str(port),
-         "--server.address", host, "--browser.gatherUsageStats", "false", "--client.toolbarMode", "minimal",
-         "--server.maxUploadSize", "1024", "--server.headless", str(headless).lower()],
-        check=False,
-    )  # fmt: skip
+    cmd = [sys.executable, "-m", "streamlit", "run", str(app_path), "--server.port", str(port),
+           "--server.address", host, "--browser.gatherUsageStats", "false", "--client.toolbarMode", "minimal",
+           "--server.maxUploadSize", "1024", "--server.headless", str(headless).lower()]  # fmt: skip
+    if os.name == "posix":
+        # Bu sürecin yerini Streamlit alır: durdurma sinyali (docker stop, systemd) doğrudan ona ulaşır. Arada bir
+        # üst süreç kalsaydı o kapanınca Streamlit yetim kalır, port dolu görünürdü.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(sys.executable, cmd)
+    elif subprocess.run(cmd, check=False).returncode:  # ör. port dolu
+        raise typer.Exit(1)
 
 
 @app.command()
 def api(
-    port: int = typer.Option(8000, help="Port."), host: str = typer.Option("127.0.0.1", help="Adres.")
+    port: int = typer.Option(8000, min=1, max=65535, help="Port."),
+    host: str = typer.Option("127.0.0.1", help="Adres."),
 ) -> None:
     """REST API sunucusunu (FastAPI) başlatır. Belgeler: /docs"""
+    _needs_python("REST API", "api")
     try:
         import uvicorn
     except ImportError as exc:
         err.print('[red]FastAPI/uvicorn kurulu değil:[/] pip install -e ".\\[api]"')
         raise typer.Exit(1) from exc
+    _load_cfg(None, None)  # FLA_CONFIG hatalıysa her istekte değil, başlarken bildir
     console.print(f"API: [bold]http://{host}:{port}/docs[/]")
     uvicorn.run("fla.web.api.app:app", host=host, port=port)
 
@@ -863,11 +1040,11 @@ def config_init(
     from importlib import resources
 
     if path.exists() and not force:
-        err.print(f"[red]{path} zaten var.[/] Üzerine yazmak için --force kullanın.")
-        raise typer.Exit(1)
+        raise _fail(f"{path} zaten var.", "Üzerine yazmak için --force kullanın.")
     text = resources.files("fla.data").joinpath("thresholds.yaml").read_text(encoding="utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
-    console.print(f"[green]Yazıldı:[/] {path}  — kullanmak için: fla analyze log.bin --config {path}")
+    _say("Yazıldı:", f"{path}  — kullanmak için: fla analyze log.bin --config {path}")
 
 
 @config_app.command("show")
@@ -879,11 +1056,11 @@ def config_show(
     """Geçerli (birleştirilmiş) eşik değerlerini gösterir."""
     import yaml
 
-    from fla.config import load_config
-
-    cfg = load_config(config, profile)
-    data = cfg.get(section, {}) if section else cfg
-    console.print(yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
+    cfg = _load_cfg(config, profile)
+    if section and section not in cfg:
+        raise _fail("Bölüm bulunamadı:", f"{section}. Mevcut: {', '.join(cfg)}")
+    data = cfg[section] if section else cfg
+    console.print(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), markup=False)
 
 
 @cache_app.command("info")
@@ -891,7 +1068,7 @@ def cache_info() -> None:
     """Önbellek konumu ve boyutu."""
     from fla import cache
 
-    console.print(f"Konum: {cache.cache_dir()}\nBoyut: {cache.size_bytes() / 1e6:.1f} MB")
+    _say("Konum:", f"{cache.cache_dir()}\nBoyut: {cache.size_bytes() / 1e6:.1f} MB", style="")
 
 
 @cache_app.command("clear")
@@ -911,7 +1088,12 @@ def main() -> None:
                 stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
         except (AttributeError, ValueError):  # pragma: no cover
             pass
-    app()
+    try:
+        app()
+    except OSError as exc:  # yazma izni yok, disk dolu ... (komutların kendi iletisi yoksa)
+        log.debug("dosya hatası", exc_info=exc)
+        _say("Hata:", f"{_reason(exc)}{f': {exc.filename}' if exc.filename else ''}", style="red", to=err)
+        sys.exit(1)
 
 
 if __name__ == "__main__":  # pragma: no cover

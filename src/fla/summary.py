@@ -28,7 +28,7 @@ def mode_durations(log: FlightLog) -> list[dict[str, Any]]:
     return [{"mode": k, "duration_s": round(v, 1)} for k, v in out.items() if v > 0]
 
 
-def timeline(log: FlightLog) -> list[dict[str, Any]]:
+def timeline(log: FlightLog, cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """arm → kalkış → mod geçişleri → failsafe → iniş → disarm sıralı olay listesi."""
     items: list[dict[str, Any]] = []
     for e in log.events:
@@ -37,7 +37,7 @@ def timeline(log: FlightLog) -> list[dict[str, Any]]:
             typ == "event" and e.get("id") in (18, 25, 28, 51, 54, 60, 62, 67)
         ):
             items.append({"t": round(float(e["t"]), 2), "type": typ, "text": e.get("text", "")})
-    for a, b in airborne_intervals(log):
+    for a, b in airborne_intervals(log, cfg):
         items.append({"t": round(a, 2), "type": "takeoff", "text": "Kalkış"})
         items.append({"t": round(b, 2), "type": "landing", "text": "İniş"})
     items.sort(key=lambda x: x["t"])
@@ -97,8 +97,8 @@ def flight_summary(log: FlightLog, cfg: dict[str, Any] | None = None) -> dict[st
         s["battery_start_v"] = round(float(v.iloc[: max(1, len(v) // 50)].median()), 2)
         s["battery_end_v"] = round(float(v.iloc[-max(1, len(v) // 50) :].median()), 2)
         s["battery_min_v"] = round(float(v.rolling(5, min_periods=1).median().min()), 2)
-        if "consumed_mah" in b and b["consumed_mah"].notna().any():
+        if "consumed_mah" in b and b["consumed_mah"].max() > b["consumed_mah"].min():
             s["consumed_mah"] = round(float(b["consumed_mah"].max() - b["consumed_mah"].min()), 0)
     s["modes"] = mode_durations(log)
-    s["timeline"] = timeline(log)
+    s["timeline"] = timeline(log, cfg)
     return s

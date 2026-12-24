@@ -123,3 +123,41 @@ def test_analyze_points_tlog_to_audit(tmp_path: Path) -> None:
     p = _base().save(tmp_path / "u.tlog")
     with pytest.raises(UnsupportedFormatError, match="fla tlog"):
         load_log(p, use_cache=False)
+
+
+def test_file_that_is_not_a_tlog(tmp_path: Path) -> None:
+    """Rastgele baytlardaki 0xFE/0xFD işaretleri MAVLink paketi sayılmamalı."""
+    import random
+
+    p = tmp_path / "cop.tlog"
+    p.write_bytes(random.Random(1).randbytes(60_000))
+    a = audit_tlog(p)
+    assert (a.packets, a.mavlink1, a.sources, a.duration_s) == (0, 0, {}, 0.0)
+    assert {f.code for f in a.findings} == {"SEC_TLOG_EMPTY"}
+
+
+def test_truncated_tlog(tmp_path: Path) -> None:
+    """Kayıt, daha önce hiç görülmemiş bir mesajın ortasında kesilmiş olabilir."""
+    from fla.live import run
+    from fla.sim.tlog_writer import TlogWriter
+
+    w = TlogWriter()
+    for i in range(30):
+        w.heartbeat(i, sysid=1, mav_type=2, base_mode=129)
+    w.add(30, "power_status", sysid=1, Vcc=5000)
+    p = w.save(tmp_path / "yarim.tlog")
+    p.write_bytes(p.read_bytes()[:-5])
+    assert audit_tlog(p).packets == 30
+    assert run(str(p)).state["packets"] == 30
+
+
+def test_flight_log_given_as_tlog(
+    tmp_path: Path, bin_logs: dict[str, Path], ulg_logs: dict[str, Path]
+) -> None:
+    from fla.live import run
+    from fla.parsers import UnsupportedFormatError
+
+    for p in (bin_logs["normal_hover"], ulg_logs["normal_hover"]):
+        for read in (audit_tlog, lambda q: run(str(q))):
+            with pytest.raises(UnsupportedFormatError, match="fla analyze"):
+                read(p)

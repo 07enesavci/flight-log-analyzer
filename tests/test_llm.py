@@ -6,6 +6,7 @@ import json
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -83,6 +84,77 @@ def test_client_errors(server: str) -> None:
         bad.chat([{"role": "user", "content": "x"}])
 
 
+def test_settings_mistakes_are_explained(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FLA_LLM_BACKEND", "olama")
+    with pytest.raises(LLMUnavailableError, match="FLA_LLM_BACKEND"):
+        OllamaClient()
+    monkeypatch.delenv("FLA_LLM_BACKEND")
+    monkeypatch.setenv("FLA_LLM_TIMEOUT", "uzun")
+    with pytest.raises(LLMUnavailableError, match="FLA_LLM_TIMEOUT"):
+        OllamaClient()
+    monkeypatch.setenv("FLA_LLM_TIMEOUT", "")
+    assert OllamaClient().timeout == 180
+
+
+def test_address_without_scheme(server: str) -> None:
+    """Ollama'nın kendi OLLAMA_HOST ayarı gibi ``127.0.0.1:11434`` de geçerlidir."""
+    assert OllamaClient(base_url=server.removeprefix("http://")).available()
+
+
+class _OddHandler(_Handler):
+    """200 döner ama beklenen yanıtı vermez (yanlış adres, bozuk vekil sunucu, düşünen model)."""
+
+    body: bytes = b""
+
+    def do_GET(self) -> None:
+        self._raw()
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self._raw()
+
+    def _raw(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(self.body)))
+        self.end_headers()
+        self.wfile.write(self.body)
+
+
+@pytest.fixture(scope="module")
+def odd_server() -> Iterator[str]:
+    srv = HTTPServer(("127.0.0.1", 0), _OddHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+@pytest.mark.parametrize("backend", ["ollama", "openai"])
+@pytest.mark.parametrize(
+    "body", [b"<html>Streamlit</html>", b"\xff\xfe", b'{"error": "Unexpected endpoint"}', b"[]"]
+)
+def test_unexpected_answers_are_explained(odd_server: str, backend: str, body: bytes) -> None:
+    _OddHandler.body = body
+    c = OllamaClient(base_url=odd_server, backend=backend, model="m")
+    with pytest.raises(LLMUnavailableError, match="beklenmeyen"):
+        c.chat([{"role": "user", "content": "x"}])
+    with pytest.raises(LLMUnavailableError, match="beklenmeyen"):
+        c.list_models()
+    assert not c.available()
+
+
+@pytest.mark.parametrize("text", ["", "  ", "<think>uzun düşünce"])
+def test_empty_answer_is_an_error(odd_server: str, text: str) -> None:
+    _OddHandler.body = json.dumps({"message": {"content": text}}).encode()
+    with pytest.raises(LLMUnavailableError, match="boş"):
+        OllamaClient(base_url=odd_server, model="m").chat([{"role": "user", "content": "x"}])
+
+
+def test_reasoning_text_is_removed(odd_server: str) -> None:
+    """qwen3 / deepseek-r1 gibi modeller düşünme metnini yanıtın başına koyabilir."""
+    _OddHandler.body = json.dumps({"message": {"content": "<think>hmm 987</think>\n\nYanıt"}}).encode()
+    assert OllamaClient(base_url=odd_server, model="m").chat([{"role": "user", "content": "x"}]) == "Yanıt"
+
+
 def test_summarize_with_server(server: str, analyzed) -> None:  # type: ignore[no-untyped-def]
     r = analyzed("high_vibration")
     text = summarize(r, OllamaClient(base_url=server, model="qwen2.5:7b"))
@@ -100,6 +172,13 @@ def test_result_context(analyzed) -> None:  # type: ignore[no-untyped-def]
     json.dumps(ctx, ensure_ascii=False)
     assert ctx["güvenlik_risk"] in ("Orta", "Yüksek")
     assert any(b["kod"] == "SEC_GPS_IMU_MISMATCH" for b in ctx["bulgular"])
+
+
+def test_context_has_every_summary_number(analyzed) -> None:  # type: ignore[no-untyped-def]
+    r = analyzed("normal_mission")
+    ctx = result_context(r)["özet"]
+    for key in ("max_dist_from_home_m", "max_alt_m", "airborne_s", "battery_min_v", "consumed_mah"):
+        assert ctx[key] == pytest.approx(r.summary[key], abs=0.01), key
 
 
 def test_unsupported_numbers(analyzed) -> None:  # type: ignore[no-untyped-def]
@@ -120,21 +199,41 @@ def test_rag() -> None:
     assert len(context_for("titreşim pervane", max_chars=500)) <= 500
 
 
-def test_rag_extra_dir(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+@pytest.fixture()
+def notes_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Kullanıcının kendi not klasörü (FLA_RAG_DIR)."""
     import fla.llm.rag as rag
 
-    (tmp_path / "ozel.md").write_text(
-        "# Özel\n\n## Kanat çırpma sorunu\nKanatlı araçta zebra deseni.\n", encoding="utf-8"
-    )
     monkeypatch.setenv("FLA_RAG_DIR", str(tmp_path))
     rag.load_chunks.cache_clear()
     rag._index.cache_clear()
-    try:
-        assert search("kanat zebra", k=1)[0].source == "ozel.md"
-    finally:
-        monkeypatch.delenv("FLA_RAG_DIR")
-        rag.load_chunks.cache_clear()
-        rag._index.cache_clear()
+    yield tmp_path
+    rag.load_chunks.cache_clear()
+    rag._index.cache_clear()
+
+
+def test_rag_extra_dir(notes_dir: Path) -> None:
+    (notes_dir / "ozel.md").write_text(
+        "# Özel\n\n## Kanat çırpma sorunu\nKanatlı araçta zebra deseni.\n", encoding="utf-8"
+    )
+    assert search("kanat zebra", k=1)[0].source == "ozel.md"
+
+
+def test_note_in_another_encoding_is_read(notes_dir: Path) -> None:
+    (notes_dir / "eski.md").write_bytes("## Zebra deseni\nTitreşim ölçümü.\n".encode("cp1254"))
+    assert search("zebra deseni", k=1)[0].source == "eski.md"
+
+
+def test_long_note_is_shortened_not_dropped(notes_dir: Path) -> None:
+    (notes_dir / "uzun.md").write_text("## Zebra deseni\n" + "zebra " * 2000, encoding="utf-8")
+    text = context_for("zebra deseni", max_chars=1000)
+    assert "Zebra deseni" in text and len(text) <= 1000
+
+
+def test_long_note_does_not_hide_the_others(notes_dir: Path) -> None:
+    (notes_dir / "uzun.md").write_text("## Zebra deseni\n" + "zebra " * 2000, encoding="utf-8")
+    text = context_for("zebra deseni", codes=["VIB_CLIPPING"], max_chars=2000)
+    assert "Zebra deseni" in text and "VIB_CLIPPING" in text
 
 
 # ---------------------------------------------------------------------- gömme (embedding) ile hibrit RAG
@@ -198,6 +297,21 @@ def test_embedding_rag_finds_synonyms(embed_server: str, tmp_path) -> None:  # t
     n_calls = len(_Handler.calls)
     search(q, k=2, client=c)  # ikinci arama: yalnızca sorgu gömülür
     assert len(_Handler.calls) == n_calls + 1
+
+
+def test_broken_vector_cache_is_rebuilt(embed_server: str, tmp_path: Path) -> None:
+    import fla.llm.rag as rag
+
+    q = "akü gerilimi çok çabuk düşüyor"
+    c = OllamaClient(base_url=embed_server)
+    search(q, k=2, client=c)
+    (cached,) = (tmp_path / "cache" / "rag").glob("*.npy")
+    good = cached.read_bytes()
+    for broken in (b"", good[: len(good) // 2]):
+        cached.write_bytes(broken)
+        rag._EMB_MEM.clear()
+        assert "batarya" in search(q, k=2, client=c)[0].source
+        assert cached.read_bytes() == good
 
 
 def test_embedding_legacy_endpoint_and_disable(embed_server: str, monkeypatch: pytest.MonkeyPatch) -> None:

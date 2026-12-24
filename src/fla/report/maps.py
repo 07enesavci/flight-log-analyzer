@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from fla.analyzers.util import fmt_time, in_intervals
+from fla.analyzers.util import fmt_span, fmt_time, in_intervals
 from fla.models import AnalysisResult, FlightLog, Severity
 
 ROUTE_COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd", "#8c564b", "#e377c2", "#17becf", "#bcbd22"]
@@ -30,10 +30,22 @@ def _valid_track(log: FlightLog) -> pd.DataFrame | None:
     return g
 
 
+# Harita kitaplığı ve görüntüleri internetten gelir. Kitaplık yüklenemezse boş kutu yerine nedeni yazılır.
+OFFLINE_NOTICE = """<script>
+if (typeof L === "undefined") {
+  document.body.innerHTML = '<p style="font:15px/1.6 sans-serif;color:#667085;text-align:center;margin:60px 24px">' +
+    'Harita yüklenemedi: harita kitaplığı ve görüntüleri internetten alınır.<br>' +
+    'Rota, grafiklerde internet olmadan da görünür.</p>';
+}
+</script>"""
+
+
 def _base_map(lat: float, lon: float) -> Any:
     import folium
 
     m = folium.Map(location=[lat, lon], zoom_start=17, tiles=None, control_scale=True)
+    figure: Any = m.get_root()
+    figure.html.add_child(folium.Element(OFFLINE_NOTICE))
     folium.TileLayer("OpenStreetMap", name="Harita").add_to(m)
     folium.TileLayer(ESRI, attr="Esri World Imagery", name="Uydu", max_zoom=19, show=False).add_to(m)
     return m
@@ -59,16 +71,15 @@ def flight_map(result: AnalysisResult) -> Any | None:
     # sorunlu bölümler (zaman aralığı olan WARNING/CRITICAL bulgular)
     bad = folium.FeatureGroup(name="Sorunlu bölümler")
     for f in result.findings:
-        if f.severity is Severity.INFO or f.t_start is None:
+        if f.severity is Severity.INFO or f.span is None:
             continue
-        t1 = f.t_end if f.t_end is not None else f.t_start + 2
-        mask = in_intervals(t, [(f.t_start, t1)])
+        mask = in_intervals(t, [f.span])
         if mask.sum() < 2:
             continue
         seg = [p for p, k in zip(pts, mask, strict=True) if k]
         folium.PolyLine(
             seg, color=f.severity.color, weight=7, opacity=0.75,
-            tooltip=escape(f"{f.code}: {f.title} ({fmt_time(f.t_start)}–{fmt_time(t1)})"),
+            tooltip=escape(f"{f.code}: {f.title} ({fmt_span(f.t_start, f.t_end)})"),
         ).add_to(bad)  # fmt: skip
     bad.add_to(m)
 
@@ -153,4 +164,6 @@ def swarm_map(
 
 def map_html(m: Any) -> str:
     """Folium haritasını rapora gömülebilir iframe HTML'ine çevirir."""
-    return m._repr_html_() if m is not None else ""
+    if m is None:
+        return ""
+    return f'<iframe title="Rota haritası" srcdoc="{escape(m.get_root().render())}" allowfullscreen></iframe>'

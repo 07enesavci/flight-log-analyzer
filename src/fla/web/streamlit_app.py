@@ -5,19 +5,24 @@
 
 from __future__ import annotations
 
+import atexit
+import copy
 import hashlib
 import json
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import streamlit as st
+import yaml
 
 from fla import __version__
-from fla.analyzers.util import fmt_time
-from fla.config import load_config
-from fla.models import TABLE_FIELDS, AnalysisResult
+from fla.analyzers.util import fmt_span, fmt_time
+from fla.config import load_config, unknown_keys
+from fla.models import TABLE_FIELDS, AnalysisResult, FlightLog
+from fla.web.uploads import clean_name
 
 st.set_page_config(
     page_title="Uçuş Log Analizcisi", page_icon="🛩️", layout="wide", initial_sidebar_state="expanded"
@@ -25,16 +30,25 @@ st.set_page_config(
 
 SEV_ICON = {"critical": "🔴", "warning": "🟠", "info": "🔵"}
 SEV_TR = {"critical": "Kritik", "warning": "Uyarı", "info": "Bilgi"}
-TMP = Path(tempfile.gettempdir()) / "fla_web_uploads"
 
 
 # ---------------------------------------------------------------------- önbellekli işlemler
+@st.cache_resource(show_spinner=False)
+def upload_dir() -> Path:
+    """Yüklenen dosyaların klasörü: yalnızca bu kullanıcı okuyabilir, sunucu kapanınca silinir.
+
+    Loglar konum bilgisi içerir; ortak geçici klasörde herkesin okuyabileceği kalıcı kopya bırakılmaz.
+    """
+    d = tempfile.mkdtemp(prefix="fla_web_")
+    atexit.register(shutil.rmtree, d, ignore_errors=True)
+    return Path(d)
+
+
 def _save_upload(name: str, data: bytes) -> Path:
-    TMP.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha1(data).hexdigest()[:16]
-    safe = "".join(c for c in Path(name).name if c.isalnum() or c in "._-") or "log.bin"
-    p = TMP / f"{digest}_{safe}"
+    # ad raporlarda göründüğü için korunur; aynı adlı farklı loglar içerik özetiyle ayrılır
+    p = upload_dir() / hashlib.sha1(data).hexdigest()[:16] / clean_name(name)
     if not p.exists():
+        p.parent.mkdir(exist_ok=True)
         p.write_bytes(data)
     return p
 
@@ -42,8 +56,7 @@ def _save_upload(name: str, data: bytes) -> Path:
 def _cfg_path(config_text: str | None) -> str | None:
     if not config_text:
         return None
-    TMP.mkdir(parents=True, exist_ok=True)
-    cp = TMP / f"cfg_{hashlib.sha1(config_text.encode()).hexdigest()[:12]}.yaml"
+    cp = upload_dir() / f"cfg_{hashlib.sha1(config_text.encode()).hexdigest()[:12]}.yaml"
     if not cp.exists():
         cp.write_text(config_text, encoding="utf-8")
     return str(cp)
@@ -53,11 +66,32 @@ def _cfg(profile: str | None, config_text: str | None) -> dict[str, Any]:
     return load_config(_cfg_path(config_text), profile)
 
 
+def config_error(profile: str | None, config_text: str | None) -> str | None:
+    """Eşik dosyası (yüklenen dosya, yoksa ``FLA_CONFIG``) kullanılamıyorsa nedenini döndürür."""
+    try:
+        _cfg(profile, config_text)
+    except yaml.YAMLError as exc:
+        where = getattr(exc, "problem_mark", None)
+        return "Dosya geçerli bir YAML değil" + (f" (satır {where.line + 1})." if where else ".")
+    except OSError as exc:
+        return str(exc)
+    except (KeyError, ValueError) as exc:
+        return str(exc.args[0] if exc.args else exc)
+    return None
+
+
+@st.cache_resource(show_spinner=False, max_entries=8)
+def _load(path: str) -> FlightLog:
+    from fla.parsers import load_log
+
+    return load_log(path, use_cache=False)  # yüklenen logların kopyası disk önbelleğinde birikmesin
+
+
 @st.cache_resource(show_spinner=False, max_entries=8)
 def _analyze(path: str, profile: str | None, ml: bool, config_text: str | None) -> AnalysisResult:
-    from fla.pipeline import analyze_path
+    from fla.pipeline import analyze_flight
 
-    return analyze_path(path, config_path=_cfg_path(config_text), profile=profile, ml=ml)
+    return analyze_flight(_load(path), _cfg(profile, config_text), ml=ml)
 
 
 @st.cache_resource(show_spinner=False, max_entries=4)
@@ -88,8 +122,7 @@ def _pdf_report(path: str, profile: str | None, ml: bool, config_text: str | Non
 def _demo_log(name: str) -> str:
     from fla.sim.scenarios import get_scenario
 
-    d = TMP / "demo"
-    return str(get_scenario(name).write(d, seed=0))
+    return str(get_scenario(name).write(upload_dir() / "demo", seed=0))
 
 
 # ---------------------------------------------------------------------- bileşenler
@@ -103,7 +136,7 @@ def score_gauge(score: int, color: str, label: str) -> None:
                          {"range": [80, 100], "color": "#e8f5e9"}]},
         title={"text": f"Sağlık skoru: <b>{label}</b>", "font": {"size": 16}},
     ))  # fmt: skip
-    fig.update_layout(height=230, margin={"l": 20, "r": 20, "t": 50, "b": 10})
+    fig.update_layout(height=230, margin={"l": 30, "r": 40, "t": 50, "b": 10})
     st.plotly_chart(fig, config={"displayModeBar": False}, key="gauge")
 
 
@@ -134,28 +167,25 @@ def embed_html(html: str, height: int) -> None:
         components.html(html, height=height, scrolling=True)
 
 
-def zoom(fig: Any, t0: float | None, t1: float | None) -> Any:
-    if t0 is None:
-        return fig
-    import copy
+def zoom(key: str, fig: Any, span: tuple[float, float] | None) -> Any:
+    """Zaman grafiğini bulgunun aralığına yaklaştırır; FFT ve 3B yol olduğu gibi kalır."""
+    from fla.report.plots import NOT_TIME_PLOTS
 
+    if span is None or key in NOT_TIME_PLOTS:
+        return fig
+    t0, t1 = span
     f = copy.deepcopy(fig)
-    pad = max(3.0, ((t1 or t0) - t0) * 0.3)
-    rng = [t0 - pad, (t1 if t1 is not None else t0) + pad]
+    pad = max(3.0, (t1 - t0) * 0.3)
     for ax in [k for k in f.layout if k.startswith("xaxis")]:
-        f.layout[ax].range = rng
-    f.add_vrect(x0=t0, x1=t1 if t1 is not None else t0 + 0.5, fillcolor="#ffd54f", opacity=0.25, line_width=0)
+        f.layout[ax].range = [t0 - pad, t1 + pad]
+    f.add_vrect(x0=t0, x1=t1, fillcolor="#ffd54f", opacity=0.25, line_width=0)
     return f
 
 
 def finding_card(f: Any, idx: int, figs: dict[str, Any]) -> None:
     sev = f.severity.value
-    when = (
-        f" · {fmt_time(f.t_start)}" + (f"–{fmt_time(f.t_end)}" if f.t_end is not None else "")
-        if f.t_start is not None
-        else ""
-    )
-    tag = " · 🛡️ güvenlik" if f.category == "security" else (" · 🤖 ML" if f.category == "anomaly" else "")
+    when = f" · {fmt_span(f.t_start, f.t_end)}" if f.t_start is not None else ""
+    tag = " · 🛡️ güvenlik" if f.category == "security" else ""
     with st.expander(
         f"{SEV_ICON[sev]} **{SEV_TR[sev]}** — {f.title}{when}{tag}", expanded=(sev == "critical")
     ):
@@ -165,7 +195,7 @@ def finding_card(f: Any, idx: int, figs: dict[str, Any]) -> None:
         hints = [h for h in (f.plot_hint or []) if h in figs]
         if hints and st.toggle("Grafikte göster", key=f"show_{idx}"):
             for h in hints[:2]:
-                st.plotly_chart(zoom(figs[h], f.t_start, f.t_end), key=f"fz_{idx}_{h}")
+                st.plotly_chart(zoom(h, figs[h], f.span), key=f"fz_{idx}_{h}")
         if f.metrics:
             with st.popover("Ölçümler"):
                 st.json(json.loads(json.dumps(f.to_dict()["metrics"])), expanded=True)
@@ -184,8 +214,9 @@ def page_single(
         figs = _figures(path, profile, ml, cfg_text)
     log = res.log
     st.markdown(f"### {display}")
-    st.caption(f"{log.autopilot} {log.vehicle_type} · {log.firmware_version or 'sürüm ?'} · {log.board or ''}"
-               + (f" · {log.start_time_utc:%Y-%m-%d %H:%M} UTC" if log.start_time_utc is not None else ""))  # fmt: skip
+    start = f"{log.start_time_utc:%Y-%m-%d %H:%M} UTC" if log.start_time_utc is not None else ""
+    about = [log.vehicle_label, log.firmware_version or "sürüm bilinmiyor", log.board or "", start]
+    st.caption(" · ".join(x for x in about if x))
 
     llm_text = st.session_state.get(f"llm_{path}")
     tabs = st.tabs(["📋 Özet", "📈 Grafikler", "🗺️ Harita", "🛡️ Güvenlik", "🔎 Ham veri", "⚙️ Parametreler",
@@ -198,10 +229,12 @@ def page_single(
             st.markdown(f"🔴 {cnt['critical']} kritik  🟠 {cnt['warning']} uyarı  🔵 {cnt['info']} bilgi")
         with c2:
             stats_row(res)
-            from fla.narrative import build_narrative
+            from fla.narrative import build_narrative, ml_note
 
             n = build_narrative(res)
             st.markdown(n["general"])
+            if note := ml_note(res):
+                st.caption(f"🤖 ML ({(res.anomaly or {}).get('model', '')}): {note}")
             if use_llm and st.button("🤖 Yapay zekâ özeti üret (yerel LLM)", key=f"llmbtn_{path}"):
                 from fla.llm.client import LLMUnavailableError, OllamaClient
                 from fla.llm.prompts import summarize
@@ -236,7 +269,7 @@ def page_single(
                 for k, v in res.analyzers_skipped.items():
                     st.write(f"- **{k}**: {v}")
     with tabs[1]:
-        from fla.report.plots import PLOT_TITLES
+        from fla.report.plots import NOT_TIME_PLOTS, PLOT_TITLES
 
         if not figs:
             st.info("Grafik çizilecek veri yok.")
@@ -249,9 +282,7 @@ def page_single(
         )
         for k in sel:
             fig = figs[k]
-            if rng != (0.0, max(dur, 1.0)) and k not in ("imu_fft", "path3d"):
-                import copy
-
+            if rng != (0.0, max(dur, 1.0)) and k not in NOT_TIME_PLOTS:
                 fig = copy.deepcopy(fig)
                 for ax in [a for a in fig.layout if a.startswith("xaxis")]:
                     fig.layout[ax].range = list(rng)
@@ -295,8 +326,9 @@ def page_single(
         events = pd.DataFrame(log.events)
         if not events.empty:
             st.markdown("**Olaylar**")
-            events["zaman"] = events["t"].map(fmt_time)
-            st.dataframe(events[["zaman", "type", "text"]], hide_index=True, height=250)
+            events["t"] = events["t"].map(fmt_time)
+            names = {"t": "Zaman", "type": "Tür", "text": "Açıklama"}
+            st.dataframe(events[list(names)].rename(columns=names), hide_index=True, height=250)
     with tabs[5]:
         q = st.text_input("Parametre ara", key=f"pq_{path}")
         p = pd.DataFrame(sorted(log.params.items()), columns=["Parametre", "Değer"])
@@ -304,10 +336,11 @@ def page_single(
             p = p[p["Parametre"].str.contains(q, case=False, regex=False)]
         st.dataframe(p, hide_index=True, height=420)
         if log.param_changes:
-            st.markdown("**Uçuşta değişen parametreler**")
+            st.markdown("**Kayıt sırasında değişen parametreler**")
             pc = pd.DataFrame(log.param_changes)
             pc["t"] = pc["t"].map(fmt_time)
-            st.dataframe(pc, hide_index=True)
+            names = {"t": "Zaman", "name": "Parametre", "old": "Eski", "new": "Yeni"}
+            st.dataframe(pc.rename(columns=names), hide_index=True)
     with tabs[6]:
         stem = Path(display).stem
         c1, c2, c3 = st.columns(3)
@@ -329,7 +362,7 @@ def page_single(
                                file_name=f"{stem}_analiz.json", mime="application/json", key=f"j_{path}")  # fmt: skip
 
 
-def page_multi(paths: list[str], names: list[str], profile: str | None) -> None:
+def page_multi(paths: list[str], names: list[str], profile: str | None, cfg_text: str | None) -> None:
     mode = st.radio(
         "Çoklu log modu", ["Sürü (eş zamanlı uçuş)", "Öncesi / sonrası karşılaştırma"], horizontal=True
     )
@@ -337,31 +370,49 @@ def page_multi(paths: list[str], names: list[str], profile: str | None) -> None:
         from fla.swarm.compare import analyze_swarm
         from fla.swarm.report import render_swarm_html
 
-        min_sep = st.number_input("Minimum güvenli mesafe (m)", 0.5, 100.0, 3.0, 0.5)
+        cfg = _cfg(profile, cfg_text)
+        default = min(max(float(cfg["swarm"]["min_separation_m"]), 0.1), 1000.0)
+        min_sep = st.number_input("Minimum güvenli mesafe (m)", 0.1, 1000.0, default, 0.5)
+        stems = [Path(n).stem for n in names]
+        if len(set(stems)) < len(stems):
+            stems = [f"{n} [{i}]" for i, n in enumerate(stems, 1)]
         with st.spinner("Loglar senkronize ediliyor..."):
-            res = analyze_swarm(paths, min_sep=min_sep, names=[Path(n).stem for n in names])
+            try:
+                res = analyze_swarm(paths, min_sep=min_sep, names=stems, cfg=cfg, use_cache=False)
+            except (OSError, ValueError) as exc:
+                st.error(f"Sürü analizi yapılamadı: {exc}")
+                return
         embed_html(render_swarm_html(res, offline=False), height=1700)
     else:
-        from fla.compare import compare_results
+        from fla.compare import compare_results, fmt_value
 
         c1, c2 = st.columns(2)
         a = c1.selectbox("Önce", range(len(names)), format_func=lambda i: names[i])
         b = c2.selectbox(
             "Sonra", range(len(names)), index=min(1, len(names) - 1), format_func=lambda i: names[i]
         )
-        ra, rb = _analyze(paths[a], profile, False, None), _analyze(paths[b], profile, False, None)
-        cmp = compare_results(ra, rb)
+        try:
+            ra, rb = (
+                _analyze(paths[a], profile, False, cfg_text),
+                _analyze(paths[b], profile, False, cfg_text),
+            )
+        except (OSError, ValueError) as exc:
+            st.error(f"Log okunamadı: {exc}")
+            return
+        cmp = compare_results(ra, rb, _cfg(profile, cfg_text))
         st.metric("Sağlık skoru", cmp["score_after"], delta=cmp["score_delta"])
-        if cmp["resolved"]:
-            st.success("Giderilen: " + ", ".join(cmp["resolved"]))
-        if cmp["new"]:
-            st.error("Yeni: " + ", ".join(cmp["new"]))
-        st.dataframe(pd.DataFrame(cmp["metrics"])[["name", "before", "after", "change"]]
-                     .rename(columns={"name": "Metrik", "before": "Önce", "after": "Sonra", "change": "Değişim"}),
-                     hide_index=True)  # fmt: skip
+        for key, label, box in (("resolved", "Giderilen", st.success), ("new", "Yeni", st.error)):
+            if cmp[key]:
+                box(f"{label}: " + "; ".join(f"{cmp['titles'][c]} ({c})" for c in cmp[key]))
+        rows = [{"Metrik": m["name"], "Önce": fmt_value(m["before"]), "Sonra": fmt_value(m["after"]),
+                 "Değişim": m["change"]} for m in cmp["metrics"]]  # fmt: skip
+        st.dataframe(
+            pd.DataFrame(rows), hide_index=True, height=35 * (len(rows) + 1) + 3
+        )  # kaydırmadan tamamı
         if cmp["param_diff"]:
             st.markdown("**Parametre farkları**")
-            st.dataframe(pd.DataFrame(cmp["param_diff"]), hide_index=True)
+            names_tr = {"name": "Parametre", "before": "Önce", "after": "Sonra"}
+            st.dataframe(pd.DataFrame(cmp["param_diff"]).rename(columns=names_tr), hide_index=True)
 
 
 def page_tlog(path: str, name: str) -> None:
@@ -370,7 +421,11 @@ def page_tlog(path: str, name: str) -> None:
 
     st.header(f"🛡️ Telemetri denetimi: {name}")
     with st.spinner("MAVLink paketleri okunuyor..."):
-        a = audit_tlog(path)
+        try:
+            a = audit_tlog(path)
+        except (OSError, ValueError) as exc:
+            st.error(f"Telemetri kaydı okunamadı: {exc}")
+            return
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Paket", f"{a.packets:,}".replace(",", "."))
     c2.metric("Süre", f"{a.duration_s / 60:.1f} dk")
@@ -389,15 +444,33 @@ def page_tlog(path: str, name: str) -> None:
     st.dataframe(
         [{"Kaynak": k, "Paket": v["packets"], "İmzalı": v["signed"], "MAVLink1": v["mavlink1"],
           "En sık mesajlar": ", ".join(list(v["types"])[:5])} for k, v in a.sources.items()],
-        use_container_width=True, hide_index=True,
+        hide_index=True,
     )  # fmt: skip
     if a.commands:
         st.subheader(f"Araca gönderilen komutlar ({len(a.commands)})")
         st.dataframe(
             [{"Zaman (s)": x["t"], "Kaynak": x["source"], "Hedef": x["target"], "Komut": x["what"],
               "İmzalı": "evet" if x["signed"] else "hayır"} for x in a.commands],
-            use_container_width=True, hide_index=True,
+            hide_index=True,
         )  # fmt: skip
+
+
+def page_logs(
+    paths: list[str], names: list[str], prof: str | None, ml: bool, cfg_text: str | None, use_llm: bool
+) -> None:
+    """Yüklenen loglar: tek log sayfası ya da görünüm seçimi."""
+    pick = 0
+    if len(paths) > 1:
+        # seçenekler sıra numarasıdır: farklı araçların logları aynı adı taşıyabilir
+        labels = ["Çoklu analiz"] + [
+            f"{n} ({i}. dosya)" if names.count(n) > 1 else n for i, n in enumerate(names, 1)
+        ]
+        pick = st.selectbox("Görünüm", range(len(labels)), format_func=lambda i: labels[i])
+        if pick == 0:
+            page_multi(paths, names, prof, cfg_text)
+            return
+        pick -= 1
+    page_single(paths[pick], names[pick], prof, ml, cfg_text, use_llm)
 
 
 def main() -> None:
@@ -423,9 +496,18 @@ def main() -> None:
             use_llm = st.toggle("Yerel LLM özeti (Ollama)", value=False)
             cfg_file = st.file_uploader("Özel eşik dosyası (YAML)", type=["yaml", "yml"])
         st.markdown("---")
-        st.caption("Veriler bilgisayarınızda işlenir; hiçbir yere gönderilmez.")
+        st.caption("Loglar bilgisayarınızda işlenir, hiçbir yere yüklenmez. Yalnızca harita görüntüleri "
+                   "internetten alınır (OpenStreetMap, Esri).")  # fmt: skip
     prof = None if profile == "varsayılan" else profile
-    cfg_text = cfg_file.getvalue().decode("utf-8") if cfg_file else None
+    cfg_text = cfg_file.getvalue().decode("utf-8-sig", errors="replace") if cfg_file else None
+    if problem := config_error(prof, cfg_text):
+        if cfg_text is None:
+            st.error(f"Sunucunun eşik dosyası (FLA_CONFIG) kullanılamıyor: {problem}")
+            return
+        st.error(f"Özel eşik dosyası kullanılamadı, varsayılan eşikler geçerli: {problem}")
+        cfg_text = None
+    for name, near in unknown_keys(_cfg_path(cfg_text)) if cfg_text else []:
+        st.warning(f"Tanınmayan ayar, etkisi yok: `{name}`" + (f" (geçerli ad: `{near}`)" if near else ""))
 
     paths: list[str] = []
     names: list[str] = []
@@ -452,15 +534,7 @@ def main() -> None:
             "yapabilirsiniz."
         )
         return
-    if len(paths) == 1:
-        page_single(paths[0], names[0], prof, ml, cfg_text, use_llm)
-    else:
-        choice = st.selectbox("Görünüm", ["Çoklu analiz", *names])
-        if choice == "Çoklu analiz":
-            page_multi(paths, names, prof)
-        else:
-            i = names.index(choice)
-            page_single(paths[i], names[i], prof, ml, cfg_text, use_llm)
+    page_logs(paths, names, prof, ml, cfg_text, use_llm)
 
 
 main()

@@ -5,6 +5,8 @@ Desteklenen arka uçlar:
   - ``openai``: OpenAI uyumlu yerel sunucular (LM Studio, llama.cpp server, vLLM),
     ör. FLA_LLM_URL=http://localhost:1234/v1
 
+Adreste ``http://`` yazılmamışsa eklenir (Ollama'nın OLLAMA_HOST ayarındaki gibi ``127.0.0.1:11434``).
+
 Ortam değişkenleri: FLA_LLM_BACKEND, FLA_LLM_URL, FLA_LLM_MODEL, FLA_LLM_TIMEOUT,
 FLA_RAG_EMBED_MODEL (RAG için gömme modeli; varsayılan: sunucuda varsa bge-m3 / nomic-embed-text ...).
 Yalnızca standart kütüphane kullanılır; LLM yoksa araç şablon tabanlı özetle çalışır.
@@ -12,8 +14,10 @@ Yalnızca standart kütüphane kullanılır; LLM yoksa araç şablon tabanlı ö
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from typing import Any
@@ -28,8 +32,16 @@ def _is_embedding_model(name: str) -> bool:
     return "embed" in n or n.startswith(("bge-", "bge:", "all-minilm", "e5-", "multilingual-e5"))
 
 
+# qwen3, deepseek-r1 gibi modellerin yanıta koyduğu düşünme metni (yanıt sınırında kesilmiş olabilir)
+THINK_RE = re.compile(r"<think>.*?(?:</think>|\Z)", re.DOTALL)
+
+
 class LLMUnavailableError(RuntimeError):
-    pass
+    """Dil modeli kullanılamıyor (sunucu yok, yanıt geçersiz, ayar hatalı); iletisi kullanıcıya gösterilir."""
+
+
+class LLMSettingError(LLMUnavailableError, ValueError):
+    """FLA_LLM_* ayarı veya kurucu argümanı geçersiz."""
 
 
 class OllamaClient:
@@ -43,36 +55,60 @@ class OllamaClient:
     ) -> None:
         self.backend = (backend or os.environ.get("FLA_LLM_BACKEND") or "ollama").lower()
         if self.backend not in ("ollama", "openai"):
-            raise ValueError("backend 'ollama' veya 'openai' olmalı")
+            raise LLMSettingError(
+                f"FLA_LLM_BACKEND 'ollama' veya 'openai' olmalı (verilen: {self.backend!r})"
+            )
         default_url = "http://localhost:11434" if self.backend == "ollama" else "http://localhost:1234/v1"
-        self.base_url = (base_url or os.environ.get("FLA_LLM_URL") or default_url).rstrip("/")
-        self.timeout = float(timeout or os.environ.get("FLA_LLM_TIMEOUT", 180))
+        url = (base_url or os.environ.get("FLA_LLM_URL") or default_url).strip().rstrip("/")
+        self.base_url = url if "://" in url else f"http://{url}"
+        limit = timeout or os.environ.get("FLA_LLM_TIMEOUT") or 180
+        try:
+            self.timeout = float(limit)
+        except ValueError:
+            self.timeout = 0.0
+        if not self.timeout > 0:
+            raise LLMSettingError(
+                f"FLA_LLM_TIMEOUT sıfırdan büyük bir saniye değeri olmalı (verilen: {limit!r})"
+            )
         self.temperature = temperature
         self._model = model or os.environ.get("FLA_LLM_MODEL")
 
     # ---------------------------------------------------------------- HTTP
     def _request(self, path: str, payload: dict[str, Any] | None = None, timeout: float | None = None) -> Any:
-        url = self.base_url + path
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"},
-                                     method="POST" if data else "GET")  # fmt: skip
         try:
+            req = urllib.request.Request(self.base_url + path, data=data, method="POST" if data else "GET",
+                                         headers={"Content-Type": "application/json"})  # fmt: skip
             with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                raw = resp.read()
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", "replace")[:300]
             raise LLMUnavailableError(f"LLM sunucusu hata döndürdü ({exc.code}): {body}") from exc
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as exc:
+        except (OSError, http.client.HTTPException, ValueError) as exc:  # ValueError: geçersiz adres
             raise LLMUnavailableError(
                 f"LLM sunucusuna ulaşılamadı ({self.base_url}). Ollama kurulu ve çalışıyor mu? ({exc})"
             ) from exc
+        try:
+            return json.loads(raw)
+        except ValueError as exc:
+            raise self._unexpected(path, raw.decode("utf-8", "replace")) from exc
+
+    def _unexpected(self, path: str, answer: Any) -> LLMUnavailableError:
+        hint = " Adres genellikle /v1 ile biter." if self.backend == "openai" else ""
+        return LLMUnavailableError(
+            f"{self.base_url}{path} beklenmeyen bir yanıt verdi: {str(answer)[:120]}\n"
+            f"FLA_LLM_URL ve FLA_LLM_BACKEND ({self.backend}) ayarlarını kontrol edin.{hint}"
+        )
 
     def list_models(self) -> list[str]:
-        if self.backend == "ollama":
-            data = self._request("/api/tags", timeout=5)
-            return [m["name"] for m in data.get("models", [])]
-        data = self._request("/models", timeout=5)
-        return [m["id"] for m in data.get("data", [])]
+        path, group, name = (
+            ("/api/tags", "models", "name") if self.backend == "ollama" else ("/models", "data", "id")
+        )
+        data = self._request(path, timeout=5)
+        try:
+            return [str(m[name]) for m in data[group] or []]
+        except (KeyError, TypeError) as exc:
+            raise self._unexpected(path, data) from exc
 
     def available(self) -> bool:
         try:
@@ -138,13 +174,24 @@ class OllamaClient:
         ]
 
     def chat(self, messages: list[dict[str, str]], max_tokens: int = 1200) -> str:
-        if self.backend == "ollama":
-            data = self._request("/api/chat", {
-                "model": self.model, "messages": messages, "stream": False,
+        ollama = self.backend == "ollama"
+        path = "/api/chat" if ollama else "/chat/completions"
+        payload: dict[str, Any] = {"model": self.model, "messages": messages}
+        if ollama:
+            payload |= {
+                "stream": False,
                 "options": {"temperature": self.temperature, "num_predict": max_tokens},
-            })  # fmt: skip
-            return str(data.get("message", {}).get("content", "")).strip()
-        data = self._request("/chat/completions", {
-            "model": self.model, "messages": messages, "temperature": self.temperature, "max_tokens": max_tokens,
-        })  # fmt: skip
-        return str(data["choices"][0]["message"]["content"]).strip()
+            }
+        else:
+            payload |= {"temperature": self.temperature, "max_tokens": max_tokens}
+        data = self._request(path, payload)
+        try:
+            text = (data if ollama else data["choices"][0])["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise self._unexpected(path, data) from exc
+        text = THINK_RE.sub("", str(text or "")).strip()
+        if not text:
+            raise LLMUnavailableError(
+                f"{self.model} boş yanıt verdi; başka bir model deneyin (FLA_LLM_MODEL)."
+            )
+        return text

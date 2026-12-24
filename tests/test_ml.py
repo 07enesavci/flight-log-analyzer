@@ -5,11 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from fla.ml.base import AnomalyModel
 from fla.ml.detect import MODEL_TYPES, detect_anomalies, get_model, make_model, train, train_from_logs
 from fla.ml.features import CHANNELS, STATS, channel_grid, feature_names, window_features
+from fla.models import FlightLog
 from fla.parsers import load_log
 
 
@@ -51,6 +53,9 @@ def test_models_detect_vibration(mt: str, normal_flights, bin_logs: dict[str, Pa
     assert any("titreşim" in f.description.lower() for f in out["findings"]), [
         f.description for f in out["findings"]
     ]
+    # zaman her çıktıda ayrıca yazılır, eğitim verisi rapor başına bir kez belirtilir: kartlarda yinelenmez
+    assert {f.title for f in out["findings"]} == {"ML: olağan dışı davranış"}
+    assert not any(out["training"] in f.description for f in out["findings"])
     assert len(out["series"]["t"]) == out["n_windows"] == len(out["series"]["score"])
     assert min(out["series"]["score"]) >= 0.0 and max(out["series"]["score"]) <= 1.0
     normal = load_log(bin_logs["normal_hover"], use_cache=False)
@@ -197,7 +202,7 @@ def test_packaged_real_model_is_default(monkeypatch: pytest.MonkeyPatch, tmp_pat
     monkeypatch.setattr(
         det, "synthetic_normal_flights", lambda *a, **k: pytest.fail("sentetik eğitim yapılmamalı")
     )
-    for mt in ("iforest", "autoencoder"):
+    for mt in ("iforest", "ocsvm"):
         m = get_model(mt)
         assert m.synth_version is None and m.packaged_digest == pk.digest and "gerçek" in m.training_note
         assert det.default_model_path(mt).exists()  # önbelleğe kaydedildi
@@ -222,3 +227,96 @@ def test_packaged_real_model_is_default(monkeypatch: pytest.MonkeyPatch, tmp_pat
     det._MODEL_CACHE.clear()
     m = get_model("iforest")
     assert m.packaged_digest is None and m.training_note == ""
+
+
+def test_own_model_of_an_older_version_is_not_dropped_silently(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Öznitelikler değişince kullanıcının kendi uçuşlarıyla eğittiği model kullanılamaz; bu bir kez söylenir."""
+    import fla.ml.detect as det
+    from fla.ml.features import FEATURE_VERSION
+
+    monkeypatch.setenv("FLA_MODEL_DIR", str(tmp_path))
+    monkeypatch.setattr(det, "_MODEL_CACHE", {})
+    old_path = tmp_path / f"iforest_v{FEATURE_VERSION - 1}.joblib"
+    pk = det.packaged_training_data()
+    assert pk is not None
+    old = det.make_model("iforest").fit(np.random.default_rng(0).normal(size=(200, len(pk.names))), pk.names)
+    old.feature_version = FEATURE_VERSION - 1
+    for digest, reported in (("eski paket", False), (None, True)):
+        old.packaged_digest = digest
+        old.save(old_path)
+        det.default_model_path("iforest").unlink(missing_ok=True)
+        det._MODEL_CACHE.clear()
+        caplog.clear()
+        assert get_model("iforest").packaged_digest == pk.digest
+        assert ("fla ml train" in caplog.text and old_path.name in caplog.text) is reported
+    det._MODEL_CACHE.clear()
+    caplog.clear()
+    get_model("iforest")
+    assert not caplog.text and old_path.exists()
+
+
+def test_battery_channel_uses_the_same_cell_count_as_the_battery_analyzer() -> None:
+    """Yarı dolu 6S paket (22.2 V) voltajdan 5S sanılmamalı; kullanıcının verdiği hücre sayısı da geçerli olmalı."""
+    t = np.arange(0, 60, 0.1)
+    log = FlightLog("x.bin", "ardupilot", "copter", duration_s=60.0)
+    log.events = [{"t": 0.0, "type": "arm"}, {"t": 60.0, "type": "disarm"}]
+    log.baro = pd.DataFrame({"alt": np.where(t > 2, 10.0, 0.0)}, index=t)
+    log.battery = pd.DataFrame({"voltage": 22.2 - 0.01 * t}, index=t)
+    log.params = {"BATT_LOW_VOLT": 21.0}
+    per_pack = channel_grid(log, {"battery": {"cells": 1}})["cell_v_rate"].median()
+    assert per_pack == pytest.approx(-0.01, rel=0.01)
+    assert channel_grid(log)["cell_v_rate"].median() == pytest.approx(per_pack / 6, rel=0.01)
+
+
+# ---------------------------------------------------------------------- skor kalibrasyonu
+def _fleet(n: int, seed: int, dims: int = 12, windows: int = 60) -> list[np.ndarray]:
+    """Her uçuşun kendi seviyesi olan (araç, rüzgâr, sensör farkı) normal uçuşlar."""
+    rng = np.random.default_rng(seed)
+    return [rng.normal(0, 1, dims) + rng.normal(0, 0.3, (windows, dims)) for _ in range(n)]
+
+
+@pytest.mark.parametrize("mt", ["iforest", "ocsvm", "autoencoder"])
+def test_score_is_calibrated_on_unseen_flights(mt: str) -> None:
+    """0.5 = görülmeyen normal uçuşların en uç %1'i. Eğitim verisinde ölçülürse yeni her uçuş anormal görünür."""
+    names = [f"c{i}__mean" for i in range(12)]
+    new = np.vstack(_fleet(24, 1))
+    m = make_model(mt).fit(np.vstack(_fleet(24, 0)), names, np.repeat(np.arange(24), 60))
+    assert (m.score(new[:50] + 12.0) > 0.6).all()  # belirgin bir arıza yakalanır
+    unseen = float((m.score(new) > 0.6).mean())
+    m.unseen_ = 1.0  # sınır eğitim verisinde ölçülmüş gibi
+    in_sample = float((m.score(new) > 0.6).mean())
+    assert unseen < 0.03 and in_sample > 0.05, (unseen, in_sample)
+
+
+@pytest.mark.parametrize("mt", ["iforest", "ocsvm", "autoencoder"])
+def test_calibration_does_not_change_the_order(mt: str) -> None:
+    """Eğitim aralığının dışına çıkan pencere, uçuşlar birbirinden çok farklı olsa da normallerin önünde kalır."""
+    fleet = _fleet(24, 0)
+    fleet[0][:, 0] += 15.0  # diğerlerine benzemeyen bir normal uçuş: dışarıda kalınca aralığı çok aşar
+    X = np.vstack(fleet)
+    m = make_model(mt).fit(X, [f"c{i}__mean" for i in range(12)], np.repeat(np.arange(24), 60))
+    outside = np.tile(np.median(X, axis=0), (4, 1))
+    outside[:, 1:5] += np.diag(X.max(axis=0) - np.median(X, axis=0) + 1.5 * X.std(axis=0))[1:5, 1:5]
+    assert m.score(outside).min() > np.percentile(m.score(X), 99)
+
+
+def test_training_uses_the_flight_boundaries(monkeypatch: pytest.MonkeyPatch, normal_flights) -> None:  # type: ignore[no-untyped-def]
+    seen = []
+    original = AnomalyModel.fit
+
+    def fit(self, X, names, flights=None):  # type: ignore[no-untyped-def]
+        seen.append(flights)
+        return original(self, X, names, flights)
+
+    monkeypatch.setattr(AnomalyModel, "fit", fit)
+    train(normal_flights, "iforest")
+    assert seen[0] is not None and len(np.unique(seen[0])) == len(normal_flights)
+
+
+def test_packaged_data_knows_its_flights() -> None:
+    from fla.ml.detect import packaged_training_data
+
+    pk = packaged_training_data()
+    assert pk is not None and len(pk.flights) == len(pk.X) and len(np.unique(pk.flights)) > 40

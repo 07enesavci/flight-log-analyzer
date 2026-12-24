@@ -54,6 +54,7 @@ class BaseAnalyzer(ABC):
         t_end: float | None = None,
         metrics: dict[str, Any] | None = None,
         plot_hint: list[str] | None = None,
+        context_s: float = 0.0,
     ) -> Finding:
         return Finding(
             analyzer=self.name,
@@ -62,11 +63,12 @@ class BaseAnalyzer(ABC):
             title=title,
             description=description,
             recommendation=recommendation,
-            t_start=t_start,
+            t_start=None if t_start is None else max(0.0, t_start),
             t_end=t_end,
             metrics=metrics or {},
             plot_hint=plot_hint or [],
             category=self.category,
+            context_s=context_s,
         )
 
     @staticmethod

@@ -28,13 +28,9 @@ def build_narrative(result: AnalysisResult) -> dict[str, Any]:
     crit = [f for f in health if f.severity is Severity.CRITICAL]
     warn = [f for f in health if f.severity is Severity.WARNING]
 
-    vehicle = {"copter": "multikopter", "plane": "sabit kanat", "rover": "kara aracı"}.get(
-        log.vehicle_type, "araç"
-    )
-    ap = {"ardupilot": "ArduPilot", "px4": "PX4"}.get(log.autopilot, log.autopilot)
     parts = [
-        f"{ap} {vehicle} logu ({log.firmware_version or 'sürüm bilinmiyor'}). Log {_dur(s.get('total_duration_s'))}, "
-        f"havada kalma {_dur(s.get('airborne_s'))}."
+        f"{log.vehicle_label} logu ({log.firmware_version or 'sürüm bilinmiyor'}). "
+        f"Log {_dur(s.get('total_duration_s'))}, havada kalma {_dur(s.get('airborne_s'))}."
     ]
     extras = []
     if s.get("max_alt_m") is not None:
@@ -52,9 +48,15 @@ def build_narrative(result: AnalysisResult) -> dict[str, Any]:
         )
     parts.append(f"Genel sağlık skoru {result.score}/100 ({result.score_label}).")
     if not crit and not warn:
-        parts.append("Kural tabanlı kontrollerde uyarı veya kritik sorun bulunmadı.")
+        parts.append("Sağlık kontrollerinde uyarı veya kritik sorun bulunmadı.")
     else:
-        parts.append(f"{len(crit)} kritik ve {len(warn)} uyarı seviyesinde bulgu var.")
+        parts.append(f"{len(crit)} kritik ve {len(warn)} uyarı seviyesinde sağlık bulgusu var.")
+    # skor kartı bütün bulguları sayar: aradaki fark açıklanır
+    others = [(result.security_findings, "güvenlik"), (result.anomaly_findings, "ML")]
+    counted = [(sum(f.severity is not Severity.INFO for f in fs), name) for fs, name in others]
+    if any(n for n, _ in counted):
+        listed = " ve ".join(f"{n} {name}" for n, name in counted if n)
+        parts.append(f"Skora katılmayan {listed} bulgusu {'da ' if crit or warn else ''}var.")
     general = " ".join(parts)
 
     issues = []
@@ -90,11 +92,30 @@ def build_narrative(result: AnalysisResult) -> dict[str, Any]:
     if result.anomaly and result.anomaly.get("n_windows"):
         a = result.anomaly
         sec_text += (
-            f" ML anomali modeli ({a.get('model')}) uçuşun %{a.get('anomaly_fraction', 0) * 100:.0f}'ini olağandışı "
-            f"buldu."
+            f" ML anomali modeli ({a.get('model')}) uçuşun %{a.get('anomaly_fraction', 0) * 100:.0f} kadarını "
+            f"olağandışı buldu."
         )
 
     return {"general": general, "issues": issues, "recommendations": recs, "security": sec_text.strip()}
+
+
+def ml_note(result: AnalysisResult) -> str:
+    """ML bölümünün açıklaması; her raporda bir kez yazılır (model çalışmadıysa boş)."""
+    a = result.anomaly
+    if not a:
+        return ""
+    if not a.get("n_windows"):
+        return "İncelenecek uçuş penceresi yok; bulgu üretilmedi."
+    text = (
+        f"{a['n_windows']} pencere incelendi; eşik üstü oran %{100 * a.get('anomaly_fraction', 0):.1f}. "
+        "ML bulguları kuralların açıklayamadığı durumları işaret eder, sağlık skoruna katılmaz."
+    )
+    return text + (f" Modelin eğitim verisi: {a['training']}." if a.get("training") else "")
+
+
+def same_advice(first: str, title: str) -> str:
+    """Önerisi daha önce yazılan bulguda önerinin yerine geçen metin."""
+    return f"{'İlk ' if first == title else ''}“{first}” bulgusundaki öneriyle aynı."
 
 
 def narrative_text(result: AnalysisResult) -> str:

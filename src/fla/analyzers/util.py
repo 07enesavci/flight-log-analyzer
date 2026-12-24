@@ -39,6 +39,18 @@ def in_intervals(t: np.ndarray | pd.Index, intervals: list[tuple[float, float]])
     return m
 
 
+def vibration_limits(autopilot: str | None, cfg: dict[str, Any]) -> tuple[float, float]:
+    """(uyarı, kritik) titreşim sınırı, m/s².
+
+    PX4'te metrik, filtrelenmiş sensor_combined ivmesinden türetilir: ArduPilot VIBE'dan düşük çıkar.
+    Eşikler Flight Review'daki etiketli uçuşlardan seçildi (sağlıklı uçuşlarda p95 ≤ ~8 m/s²).
+    """
+    c = cfg.get("vibration", {}) or {}
+    if autopilot == "px4":
+        return float(c.get("px4_warn", 10.0)), float(c.get("px4_critical", 20.0))
+    return float(c.get("warn", 30.0)), float(c.get("critical", 60.0))
+
+
 def merge_intervals(intervals: list[tuple[float, float]], gap: float = 0.0) -> list[tuple[float, float]]:
     if not intervals:
         return []
@@ -59,13 +71,18 @@ def total_duration(intervals: list[tuple[float, float]]) -> float:
 def fmt_time(t: float | None) -> str:
     if t is None or (isinstance(t, float) and math.isnan(t)):
         return "-"
-    t = max(0.0, float(t))
-    m, s = divmod(t, 60)
+    m, s = divmod(round(max(0.0, float(t)), 1), 60)  # önce yuvarlanır: 59.97 → 01:00.0
     return f"{int(m):02d}:{s:04.1f}"
 
 
+def fmt_span(t0: float | None, t1: float | None = None) -> str:
+    """Zaman aralığı; tek bir an ise yalnızca o an."""
+    a, b = fmt_time(t0), fmt_time(t1)
+    return a if t1 is None or a == b else f"{a}–{b}"
+
+
 def fmt_intervals(intervals: list[tuple[float, float]], limit: int = 3) -> str:
-    parts = [f"{fmt_time(a)}–{fmt_time(b)}" for a, b in intervals[:limit]]
+    parts = [fmt_span(a, b) for a, b in intervals[:limit]]
     if len(intervals) > limit:
         parts.append(f"(+{len(intervals) - limit} aralık)")
     return ", ".join(parts)
@@ -103,29 +120,60 @@ def throttle_series(log: FlightLog) -> pd.Series | None:
 
 
 def airborne_intervals(log: FlightLog, cfg: dict[str, Any] | None = None) -> list[tuple[float, float]]:
-    """Aracın havada olduğu zaman aralıkları (arm'lı ve irtifa/gaz eşiği üstünde)."""
+    """Aracın havada olduğu zaman aralıkları (kara ve su altı aracında: arm'lı süre).
+
+    Otopilotun iniş algılayıcısı kayıtlıysa karar onundur; yoksa arm'lı ve irtifa/gaz eşiği üstündeki süre alınır.
+    Çok motorluda gazın sıfırda kaldığı süre iki durumda da çıkarılır (``_idle_on_ground``).
+    """
     fcfg = (cfg or {}).get("flight", {})
     alt_thr = float(fcfg.get("airborne_alt_m", 1.0))
     thr_thr = float(fcfg.get("airborne_throttle", 0.2))
     min_s = float(fcfg.get("min_flight_s", 5.0))
-    armed = log.armed_intervals()
-    alt = altitude_series(log)
-    if alt is not None and len(alt) > 5:
-        t = alt.index.to_numpy(dtype=float)
-        sm = alt.rolling(5, center=True, min_periods=1).median().to_numpy()
-        mask = (sm > alt_thr) & in_intervals(t, armed)
-        iv = runs(mask, t, 0.0)
+    if log.vehicle_type in ("rover", "sub"):
+        return [(a, b) for a, b in log.armed_intervals() if b - a >= min_s]
+    open_iv = _undecided_by_land_detector(log)
+    level, limit = altitude_series(log), alt_thr
+    if level is None or len(level) <= 5:
+        level, limit = throttle_series(log), thr_thr
+    if level is not None and len(level) >= 5:
+        t = level.index.to_numpy(dtype=float)
+        sm = level.rolling(5, center=True, min_periods=1).median().to_numpy()
+        iv = runs((sm > limit) & in_intervals(t, open_iv), t, 0.0)
     else:
-        thr = throttle_series(log)
-        if thr is None or len(thr) < 5:
-            return armed
-        t = thr.index.to_numpy(dtype=float)
-        mask = (thr.rolling(5, center=True, min_periods=1).median().to_numpy() > thr_thr) & in_intervals(
-            t, armed
-        )
-        iv = runs(mask, t, 0.0)
+        iv = open_iv
     iv = merge_intervals(iv + land_detector_intervals(log), gap=2.0)
+    iv = _subtract(iv, _idle_on_ground(log, fcfg))
     return [(a, b) for a, b in iv if b - a >= min_s]
+
+
+def _idle_on_ground(log: FlightLog, fcfg: dict[str, Any]) -> list[tuple[float, float]]:
+    """Çok motorlu aracın arm'lı ama yerde durduğu aralıklar.
+
+    Titreşim, rüzgâr veya eğimli zemin iniş algılayıcısını yanıltabilir: araç dokunduktan sonra motorlar disarm'a
+    kadar en düşük devirde döner. Gaz sıfırken havada kalınamaz; 5 sn'lik serbest düşüş 100 m'den fazladır.
+    Düşüş uçuşun parçasıdır: aralık, araç son yüksekliğine (3 m payla) indikten ve gazın kesilmesinden 2 sn sonra
+    başlar; böylece dokunuş ya da çarpma anı da uçuşta kalır.
+    """
+    if log.vehicle_type != "copter" or log.ctun is None or "thr_out" not in log.ctun:
+        return []
+    thr = log.ctun["thr_out"].astype(float).dropna()
+    alt = altitude_series(log)
+    min_s = float(fcfg.get("idle_min_s", 5.0))
+    out = []
+    for a, b in runs(thr.to_numpy() < float(fcfg.get("idle_throttle", 0.05)), thr.index.to_numpy(), min_s):
+        start = a + 2.0
+        part = alt[(alt.index >= a) & (alt.index <= b)].dropna() if alt is not None else None
+        if part is not None and len(part):
+            start = max(start, float(part.index[int(np.argmax(part.to_numpy() <= float(part.min()) + 3.0))]))
+        if start < b:
+            out.append((start, b))
+    return out
+
+
+def _subtract(iv: list[tuple[float, float]], cut: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    for x, y in cut:
+        iv = [p for a, b in iv for p in ((a, min(b, x)), (max(a, y), b)) if p[1] > p[0]]
+    return iv
 
 
 def land_detector_intervals(log: FlightLog) -> list[tuple[float, float]]:
@@ -157,6 +205,23 @@ def land_detector_intervals(log: FlightLog) -> list[tuple[float, float]]:
     return [(max(a, x), min(b, y)) for a, b in out for x, y in armed if min(b, y) > max(a, x)]
 
 
+def _undecided_by_land_detector(log: FlightLog) -> list[tuple[float, float]]:
+    """Arm'lı sürenin iniş algılayıcının karar vermediği bölümü.
+
+    NOT_LANDED kaydı varsa algılayıcı çalışıyordur; kalkıştan önce ve inişten sonra araç yerdedir (irtifa
+    EKF/barometre ofseti yüzünden 1-2 m görünse bile). Log havadayken başladıysa ilk kayıt LAND_COMPLETE olur ve
+    o ana kadarki bölüm belirsizdir.
+    """
+    armed = log.armed_intervals()
+    marks = sorted(
+        (e["t"], e["name"]) for e in log.events if e.get("name") in ("NOT_LANDED", "LAND_COMPLETE")
+    )
+    if not any(name == "NOT_LANDED" for _, name in marks):
+        return armed
+    t_first, first = marks[0]
+    return [] if first == "NOT_LANDED" else [(a, min(b, t_first)) for a, b in armed if a < t_first]
+
+
 def airborne_mask(
     log: FlightLog, index: pd.Index | np.ndarray, cfg: dict[str, Any] | None = None
 ) -> np.ndarray:
@@ -176,7 +241,10 @@ def airborne_part(
 
 
 def hover_mask(log: FlightLog, index: pd.Index, cfg: dict[str, Any]) -> np.ndarray:
-    """Hover anları: havada, düşük dikey hız, (varsa) düşük yatay hız."""
+    """Hover anları: havada, düşük dikey hız, (varsa) düşük yatay hız ve küçük eğim.
+
+    Rüzgâra karşı yatan araç yerinde dursa da motorları farklı çalışır; bu, ağırlık merkezi kayması değildir.
+    """
     mcfg = cfg.get("motors", {})
     max_climb = float(mcfg.get("hover_max_climb_mps", 0.5))
     t = np.asarray(index, dtype=float)
@@ -198,7 +266,120 @@ def hover_mask(log: FlightLog, index: pd.Index, cfg: dict[str, Any]) -> np.ndarr
         sp = log.gps["speed"].astype(float).ffill().fillna(0.0)
         sp_i = np.interp(t, sp.index.to_numpy(dtype=float), sp.to_numpy())
         m &= sp_i < 1.5
+    if log.attitude is not None and has_attitude(log):
+        lean = np.hypot(*lean_vector(log.attitude, t))
+        m &= ~(lean > np.tan(np.radians(float(mcfg.get("hover_max_tilt_deg", 15.0)))))
     return m
+
+
+# GUIDED/OFFBOARD listede yok: araç o modlarda bilgisayar komutuyla zaten hareket eder
+HOLD_MODES = frozenset({"LOITER", "POSHOLD", "BRAKE", "POSCTL", "AUTO_LOITER", "POSITION_SLOW"})
+
+
+# Kayıttaki istenen açının izlenmediği modlar. Uçakta MANUAL'de yüzeyleri pilot sürer, STABILIZE ve TRAINING'de
+# hedef hep 0'dır (pilot kanadı doğrudan yatırır), ACRO'da açı değil dönüş hızı izlenir.
+# PX4 multikopterinde MANUAL adı açı kontrollü moda aittir; bu yüzden liste araç tipine göredir.
+UNTRACKED_MODES = {
+    "copter": frozenset({"ACRO", "FLIP", "THROW", "TURTLE"}),
+    "plane": frozenset({"MANUAL", "STABILIZE", "TRAINING", "ACRO", "QACRO", "INITIALISING"}),
+}
+
+
+def mode_mask(log: FlightLog, t: np.ndarray, modes: frozenset[str]) -> np.ndarray:
+    """``modes`` içindeki bir modda geçen anlar (mod kaydı yoksa hiçbiri)."""
+    ev = [e for e in log.events if e.get("type") == "mode"]
+    ends = [float(e["t"]) for e in ev[1:]] + [log.duration_s]
+    spans = [(float(e["t"]), end) for e, end in zip(ev, ends, strict=False) if str(e.get("mode")) in modes]
+    return in_intervals(t, spans) if spans else np.zeros(len(t), dtype=bool)
+
+
+def tracked_part(log: FlightLog, attitude: pd.DataFrame) -> pd.DataFrame:
+    """Tutum kaydının, otopilotun istenen açıyı izlediği modlarda geçen bölümü."""
+    modes = UNTRACKED_MODES.get(log.vehicle_type, frozenset())
+    return attitude[~mode_mask(log, attitude.index.to_numpy(dtype=float), modes)]
+
+
+def hold_mask(log: FlightLog, t: np.ndarray) -> np.ndarray:
+    """Konum tutma modunda ve (kumanda kaydı varsa) yatay çubukların merkezde olduğu anlar."""
+    m = mode_mask(log, t, HOLD_MODES)
+    if log.rcin is not None and {"c1", "c2"} <= set(log.rcin.columns):
+        for ch in ("c1", "c2"):
+            m &= np.abs(interp_to(log.rcin[ch], t) - 1500) < 60
+    return m
+
+
+def bearing_deg(north: float, east: float) -> int:
+    """Pusula yönü (0-359°)."""
+    return round(float(np.degrees(np.arctan2(east, north)))) % 360
+
+
+def has_attitude(log: FlightLog) -> bool:
+    return log.attitude is not None and {"roll", "pitch", "yaw"} <= set(log.attitude.columns)
+
+
+def lean_vector(attitude: pd.DataFrame, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """İtkinin yatay bileşeni / düşey bileşeni (kuzey, doğu): multikopterde yatay ivme = g × bu vektör."""
+    roll, pitch, yaw = (np.radians(interp_to(attitude[c], t)) for c in ("roll", "pitch", "yaw"))
+    fwd, right = -np.tan(np.clip(pitch, -1.2, 1.2)), np.tan(np.clip(roll, -1.2, 1.2))
+    return fwd * np.cos(yaw) - right * np.sin(yaw), fwd * np.sin(yaw) + right * np.cos(yaw)
+
+
+def lean_limit_deg(log: FlightLog) -> float | None:
+    """Otopilotun multikoptere izin verdiği en büyük eğim (°); parametre loglanmamışsa ``None``."""
+    if log.autopilot == "px4":
+        return log.params.get("MPC_TILTMAX_AIR")
+    centi = log.params.get("ANGLE_MAX")  # ArduPilot 4.7'de ATC_ANGLE_MAX (derece)
+    return log.params.get("ATC_ANGLE_MAX") or (centi / 100.0 if centi else None)
+
+
+def at_lean_limit(lean_n: np.ndarray, lean_e: np.ndarray, limit_deg: float) -> np.ndarray:
+    """Otopilotun eğimi sınırladığı anlar. Sınırın çok üstündeki eğim komut değildir, kontrol kaybıdır."""
+    lean = np.degrees(np.arctan(np.hypot(lean_n, lean_e)))
+    return np.asarray((lean >= 0.9 * limit_deg) & (lean <= 1.25 * limit_deg))
+
+
+def leaning_against(
+    lean_n: np.ndarray, lean_e: np.ndarray, limit_deg: float, north: float, east: float
+) -> bool:
+    """Araç, (north, east) yönündeki harekete karşı eğim sınırında mı yatıyor?"""
+    at_limit = at_lean_limit(lean_n, lean_e, limit_deg)
+    ln, le = float(np.mean(lean_n)), float(np.mean(lean_e))
+    size = np.hypot(ln, le) * np.hypot(north, east)
+    return bool(at_limit.mean() > 0.5 and size > 0 and (ln * north + le * east) / size < -0.7)
+
+
+def gps_local(log: FlightLog, rate: float = 5.0) -> pd.DataFrame | None:
+    """GPS'i düzgün örneklemeli yerel NE (m), irtifa ve yer hızı bileşenleri tablosuna çevirir."""
+    g = log.gps
+    if g is None or not {"lat", "lon"} <= set(g.columns):
+        return None
+    ok = g[["lat", "lon"]].notna().all(axis=1)
+    if "fix_type" in g:
+        ok &= g["fix_type"] >= 3
+    g = g[ok]
+    if len(g) < 20:
+        return None
+    t = g.index.to_numpy(dtype=float)
+    n, e = to_local_ne(
+        g["lat"].to_numpy(), g["lon"].to_numpy(), float(g["lat"].iloc[0]), float(g["lon"].iloc[0])
+    )
+    tt = np.arange(t[0], t[-1], 1.0 / rate)
+    df = pd.DataFrame(
+        {"n": np.interp(tt, t, n), "e": np.interp(tt, t, e)},
+        index=pd.Index(tt, name="t"),
+    )
+    if "alt" in g:
+        df["alt"] = np.interp(tt, t, g["alt"].to_numpy(dtype=float))
+    if {"speed", "course"} <= set(g.columns) and len(
+        v := g[["speed", "course"]].astype(float).dropna()
+    ) >= 20:
+        tv, course = v.index.to_numpy(dtype=float), np.radians(v["course"].to_numpy())
+        df["vn"] = np.interp(tt, tv, v["speed"].to_numpy() * np.cos(course))
+        df["ve"] = np.interp(tt, tv, v["speed"].to_numpy() * np.sin(course))
+    # kayıt boşluklarını (fix kaybı) işaretle
+    gap = np.interp(tt, t[1:], np.diff(t)) if len(t) > 1 else np.zeros(len(tt))
+    df["gap"] = gap > 2.0
+    return df
 
 
 def uniform(series: pd.Series, fs: float | None = None) -> tuple[np.ndarray, float]:
@@ -322,3 +503,24 @@ def interp_to(series: pd.Series, index: pd.Index | np.ndarray) -> np.ndarray:
     if s.empty:
         return np.full(len(index), np.nan)
     return np.interp(np.asarray(index, dtype=float), s.index.to_numpy(dtype=float), s.to_numpy(dtype=float))
+
+
+# Tek zayıf motorda diğer motorlar arasında kalan farkın, öne çıkan motorun farkına oranı (üst sınır). Dört motorda
+# zayıf motoru yalnızca kendi komutu telafi eder, diğer üçü eşit kalır (kuramsal oran 0; yük kaymasında 1.5).
+# Altı ve sekiz motorda karıştırıcı (mixer) telafiyi komşulara da dağıtır: 0.8 ve 1.0 (yük kaymasında 1.25 ve 1.5).
+_SINGLE_MOTOR_SPREAD = {6: 1.0, 8: 1.2}
+
+
+def single_outlier(values: pd.Series, low: bool = False) -> Any | None:
+    """Motorlardan yalnızca biri diğerlerinin üstünde kalıyorsa onun etiketi, motorlar gruplar hâlinde ayrılıyorsa ``None``.
+
+    ``low``: tek başına düşük kalan motor da aranır (RPM; büyük pervane daha yavaş döner).
+    """
+    if len(values) < 3:
+        return None
+    limit = _SINGLE_MOTOR_SPREAD.get(len(values), 0.5)
+    for k in [values.idxmax()] + ([values.idxmin()] if low else []):
+        others = values.drop(k)
+        if float(others.max() - others.min()) <= limit * abs(float(values[k] - others.mean())):
+            return k
+    return None

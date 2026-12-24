@@ -1,22 +1,29 @@
 """PX4 Flight Review'dan etiketli gerçek uçuş logları indirir (doğrulama ve ML eğitimi için).
 
-Flight Review (https://review.px4.io) herkese açık yüklenen logların meta verisini ``/dbinfo`` adresinden
-yayınlar. Bu betik o listeden dört grup seçer ve logları ``<grup>_<log_id>.ulg`` adıyla indirir:
+Logları ``<grup>_<log_id>.ulg`` adıyla indirir. Dört grup vardır:
 
 * ``normal``    — pilotun "good/great" diye puanladığı, hata etiketi olmayan quadrotor uçuşları
 * ``vibration`` — "Vibration" (2) hata etiketi verilmiş uçuşlar
 * ``sensor``    — "Sensor error" (4) hata etiketi verilmiş uçuşlar
 * ``crash``     — "crash_sw_hw" / "crash_pilot" puanlı uçuşlar
 
-Seçim sabit bir tohumla (--seed) yapılır; aynı dbinfo ile aynı loglar seçilir. İndirmeler yarıda kalırsa
-betiği yeniden çalıştırın: inmiş dosyalar atlanır, yarım dosyalar kaldığı yerden devam eder.
+Hangi logların indirileceği ``--set`` ile seçilir:
+
+* ``ayar``      — eşiklerin ayarlandığı ve hazır ML modelinin eğitildiği sabit liste (``px4_log_sets.json``)
+* ``dogrulama``, ``dogrulama2`` — ayarda hiç kullanılmamış iki sabit liste; README'deki sonuçlar bunlarla ölçülür
+* ``rastgele``  — Flight Review'ın herkese açık listesinden (``/dbinfo``) ``--seed`` ile yeni seçim. Liste her gün
+  büyüdüğü için aynı tohum ileride başka loglar seçer.
+
+İndirmeler yarıda kalırsa betiği yeniden çalıştırın: inmiş dosyalar atlanır, yarım dosyalar kaldığı yerden
+devam eder.
 
 Loglar onları yükleyen kişilere aittir. Yerel doğrulama için kullanın, depoya eklemeyin.
 
 Örnek::
 
-    python scripts/fetch_px4_logs.py --out real_logs/px4 --normal 30 --vibration 12 --sensor 8 --crash 10
-    python scripts/real_log_benchmark.py real_logs/px4
+    python scripts/fetch_px4_logs.py --set dogrulama --out real_logs/dogrulama
+    python scripts/real_log_benchmark.py real_logs/dogrulama
+    python scripts/fetch_px4_logs.py --set rastgele --seed 7 --normal 50 --crash 20 --out real_logs/yeni
 """
 
 from __future__ import annotations
@@ -27,19 +34,44 @@ import json
 import random
 import sys
 import time
+import urllib.error
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 DBINFO_URL = "https://review.px4.io/dbinfo"
+LOG_URL = "https://cdn.logs.px4.io/{}.ulg"
+SETS_FILE = Path(__file__).with_name("px4_log_sets.json")
 UA = {"User-Agent": "flight-log-analyzer (validation script)"}
+
+
+def with_retry(label: str, action: Callable[[], object], retries: int = 6) -> bool:
+    for attempt in range(retries):
+        try:
+            action()
+            return True
+        except urllib.error.HTTPError as exc:
+            if exc.code in (403, 404, 410):  # yükleyen kişi logu silmiş
+                print(f"  bulunamadı, atlandı: {label} (HTTP {exc.code})", file=sys.stderr)
+                return False
+            time.sleep(5)
+        except Exception as exc:  # ağ hatası: kaldığı yerden yeniden dene
+            print(f"  yeniden deneniyor ({attempt + 1}/{retries}) {label}: {exc}", file=sys.stderr)
+            time.sleep(5)
+    return False
+
+
+def log_sets() -> dict[str, dict[str, list[str]]]:
+    """Sabit log listeleri: set adı → grup → Flight Review log kimlikleri."""
+    return dict(json.loads(SETS_FILE.read_text(encoding="utf-8")))
 
 
 def fetch_dbinfo(cache: Path) -> list[dict[str, Any]]:
     """dbinfo listesini indirir (bir kez; sonra önbellekten okunur)."""
-    if not cache.exists():
-        print(f"dbinfo indiriliyor: {DBINFO_URL} (≈35 MB sıkıştırılmış, bir kez)")
+
+    def fetch() -> None:
         req = urllib.request.Request(DBINFO_URL, headers={**UA, "Accept-Encoding": "gzip"})
         with urllib.request.urlopen(req, timeout=600) as r:
             data = r.read()
@@ -47,6 +79,11 @@ def fetch_dbinfo(cache: Path) -> list[dict[str, Any]]:
             data = gzip.compress(data)
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_bytes(data)
+
+    if not cache.exists():
+        print(f"dbinfo indiriliyor: {DBINFO_URL} (≈35 MB sıkıştırılmış, bir kez)")
+        if not with_retry("dbinfo", fetch):
+            sys.exit("dbinfo indirilemedi.")
     with gzip.open(cache, "rt", encoding="utf-8") as f:
         return list(json.load(f))
 
@@ -81,48 +118,54 @@ def select(db: list[dict[str, Any]], counts: dict[str, int], seed: int) -> dict[
     return out
 
 
-def download(url: str, dest: Path, retries: int = 6) -> bool:
+def download(url: str, dest: Path) -> bool:
     if dest.exists() and dest.stat().st_size > 0:
         return True
     part = dest.with_suffix(dest.suffix + ".part")
-    for attempt in range(retries):
-        try:
-            have = part.stat().st_size if part.exists() else 0
-            req = urllib.request.Request(url, headers={**UA, **({"Range": f"bytes={have}-"} if have else {})})
-            with urllib.request.urlopen(req, timeout=120) as r:
-                mode = "ab" if have and r.status == 206 else "wb"
-                with open(part, mode) as f:
-                    while chunk := r.read(1 << 16):
-                        f.write(chunk)
-            part.replace(dest)
-            return True
-        except Exception as exc:  # ağ hatası: kaldığı yerden yeniden dene
-            print(f"  yeniden deneniyor ({attempt + 1}/{retries}) {dest.name}: {exc}", file=sys.stderr)
-            time.sleep(5)
-    return False
+
+    def fetch() -> None:
+        have = part.stat().st_size if part.exists() else 0
+        req = urllib.request.Request(url, headers={**UA, **({"Range": f"bytes={have}-"} if have else {})})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            mode = "ab" if have and r.status == 206 else "wb"
+            with open(part, mode) as f:
+                while chunk := r.read(1 << 16):
+                    f.write(chunk)
+        part.replace(dest)
+
+    return with_retry(dest.name, fetch)
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", type=Path, default=Path("real_logs/px4"))
-    ap.add_argument("--normal", type=int, default=30)
-    ap.add_argument("--vibration", type=int, default=12)
-    ap.add_argument("--sensor", type=int, default=8)
-    ap.add_argument("--crash", type=int, default=10)
-    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--set", choices=(*log_sets(), "rastgele"), default="ayar", dest="log_set")
+    counts = {"normal": 30, "vibration": 12, "sensor": 8, "crash": 10}
+    for group, n in counts.items():
+        ap.add_argument(f"--{group}", type=int, help=f"rastgele seçimde log sayısı (varsayılan {n})")
+    ap.add_argument("--seed", type=int, help="rastgele seçimin tohumu (varsayılan 0)")
     ap.add_argument("--jobs", type=int, default=8, help="paralel indirme sayısı")
     ap.add_argument("--dry-run", action="store_true", help="yalnızca seçimi göster, indirme")
     a = ap.parse_args(argv)
+    given = {k: v for k in (*counts, "seed") if (v := getattr(a, k)) is not None}
+    if given and a.log_set != "rastgele":
+        ap.error(f"{', '.join(f'--{k}' for k in given)} yalnızca --set rastgele ile kullanılır")
 
-    db = fetch_dbinfo(a.out / "dbinfo.json.gz")
-    sel = select(
-        db, {"normal": a.normal, "vibration": a.vibration, "sensor": a.sensor, "crash": a.crash}, a.seed
-    )
-    a.out.mkdir(parents=True, exist_ok=True)
-    (a.out / "selection.json").write_text(json.dumps(sel, ensure_ascii=False, indent=1), encoding="utf-8")
+    if a.log_set == "rastgele":
+        db = fetch_dbinfo(a.out / "dbinfo.json.gz")
+        chosen = select(db, {g: given.get(g, n) for g, n in counts.items()}, given.get("seed", 0))
+        a.out.mkdir(parents=True, exist_ok=True)
+        (a.out / "selection.json").write_text(
+            json.dumps(chosen, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        sel = {g: [str(r["log_id"]) for r in rows] for g, rows in chosen.items()}
+    else:
+        sel = log_sets()[a.log_set]
+        print(", ".join(f"{g}: {len(ids)}" for g, ids in sel.items()))
     if a.dry_run:
         return 0
-    jobs = [(r["download_url"], a.out / f"{g}_{r['log_id']}.ulg") for g, rows in sel.items() for r in rows]
+    a.out.mkdir(parents=True, exist_ok=True)
+    jobs = [(LOG_URL.format(i), a.out / f"{g}_{i}.ulg") for g, ids in sel.items() for i in ids]
     with ThreadPoolExecutor(max_workers=max(1, a.jobs)) as ex:
         ok = list(ex.map(lambda j: download(*j), jobs))
     print(f"{sum(ok)}/{len(ok)} log indirildi → {a.out}")

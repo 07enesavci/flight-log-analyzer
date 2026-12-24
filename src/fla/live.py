@@ -2,7 +2,7 @@
 
 Telemetri akışı (UDP, TCP veya seri port) okunur ve log analizindeki kuralların canlı sürümleri kayan
 pencerelerle uygulanır: titreşim, clipping, hücre voltajı, GPS, EKF, ESC sıcaklığı, motor doyumu, Vcc,
-bağlantı kaybı ve imzasız paketler. Kural motoru (:class:`LiveMonitor`) bağlantıdan bağımsızdır; mesajlar
+bağlantı kaybı, veri göndermeyen bağlantı ve imzasız paketler. Kural motoru (:class:`LiveMonitor`) bağlantıdan bağımsızdır; mesajlar
 ``feed`` ile verilir. Böylece kayıtlı bir ``.tlog`` dosyası da aynı kurallarla "yeniden oynatılabilir".
 
 Örnek bağlantılar: ``udpin:0.0.0.0:14550`` (SITL / telsiz köprüsü), ``tcp:127.0.0.1:5760``,
@@ -12,17 +12,58 @@ bağlantı kaybı ve imzasız paketler. Kural motoru (:class:`LiveMonitor`) bağ
 from __future__ import annotations
 
 import math
+import statistics
 import struct
 import time
 from collections import deque
+from collections.abc import Generator
 from dataclasses import dataclass, field
-from typing import Any
+from pathlib import Path
+from typing import Any, BinaryIO
 
+from fla.analyzers.battery import cells_from_params, cells_from_voltage
+from fla.analyzers.power import VCC_NOT_MEASURED_V
+from fla.analyzers.util import vibration_limits
 from fla.models import Severity
 
 AP_AUTOPILOT, PX4_AUTOPILOT = 3, 12
 MAV_STATE_ARMED_FLAG = 128  # MAV_MODE_FLAG_SAFETY_ARMED
 MAV_TYPE_GCS = 6
+ALL_STREAMS = 0  # MAV_DATA_STREAM_ALL
+# Araç tipi (MAV_TYPE) → motorların servo çıkışları. Sabit kanat, rover ve VTOL'de çıkışların görevi
+# parametrelere bağlıdır; telemetriden bilinemediği için motor doyumu değerlendirilmez.
+MOTOR_OUTPUTS: dict[int, tuple[int, ...]] = {
+    2: (1, 2, 3, 4),  # quadrotor
+    13: (1, 2, 3, 4, 5, 6),  # hexarotor
+    14: (1, 2, 3, 4, 5, 6, 7, 8),  # octorotor
+    15: (1, 2, 4),  # tricopter (3. motor 4. çıkışta, kuyruk servosu 7'de)
+    29: tuple(range(1, 13)),  # dodecarotor
+    35: tuple(range(1, 11)),  # decarotor
+}
+# Kuralların beslendiği mesajlar: hiçbiri gelmiyorsa izleme çalışmıyor demektir
+DATA_GROUPS: dict[str, tuple[str, ...]] = {
+    "batarya": ("SYS_STATUS",),
+    "GPS": ("GPS_RAW_INT",),
+    "titreşim": ("VIBRATION",),
+    "EKF": ("EKF_STATUS_REPORT", "ESTIMATOR_STATUS"),
+    "motor çıkışı": ("SERVO_OUTPUT_RAW",),
+    "tutum": ("ATTITUDE",),
+}
+_GROUP_OF = {name: group for group, names in DATA_GROUPS.items() for name in names}
+COMMON_CELLS = (1, 2, 3, 4, 6, 8, 10, 12, 14)  # yaygın paketler: tahmin belirsizse bir sonraki aday
+CELL_PARAMS = ("BAT1_N_CELLS", "BAT_N_CELLS", "BATT_LOW_VOLT", "BATT_CRT_VOLT")
+MAV_PARAM_INT32 = 6
+GCS_IDS = (255, 190)  # veri isterken kullanılan kaynak kimliği (yer istasyonu)
+REQUEST_RETRY_S = 10.0  # istenen veri gelmiyorsa bu aralıkla yeniden istenir
+RECONNECT_S = 1.0  # kapanan TCP bağlantısı veya çıkarılan seri port bu aralıkla yeniden denenir
+
+# PX4'ün ESC mesajları pymavlink sözlüklerinde yoktur ve "UNKNOWN_<no>" adıyla gelir. Alan sırası ve
+# CRC ek baytı MAVLink common.xml'den: ad → (yeni ad, struct biçimi, CRC ek baytı).
+PX4_ESC_MESSAGES = {
+    "UNKNOWN_290": ("ESC_INFO", "<Q4IH4H4h4B", 251),
+    "UNKNOWN_291": ("ESC_STATUS", "<Q4i4f4fB", 10),
+}
+INT16_MAX = 32767  # ESC_INFO: sıcaklık ölçülmüyor
 
 
 @dataclass
@@ -41,8 +82,58 @@ class LiveAlert:
         }
 
 
+class _Px4Esc:
+    """Elle çözülmüş ``ESC_INFO`` / ``ESC_STATUS`` mesajı (pymavlink mesajı gibi davranır)."""
+
+    def __init__(self, name: str, values: tuple[Any, ...], msg: Any) -> None:
+        self._name, self._msg = name, msg
+        self._timestamp = getattr(msg, "_timestamp", None)
+        self.rpm: tuple[int, ...] = ()
+        self.voltage: tuple[float, ...] = ()
+        self.current: tuple[float, ...] = ()
+        self.temperature: tuple[int, ...] = ()
+        self.count = 0
+        if name == "ESC_STATUS":
+            self.rpm, self.voltage, self.current, self.index = (
+                values[1:5],
+                values[5:9],
+                values[9:13],
+                values[13],
+            )
+        else:
+            self.temperature, self.index, self.count = values[10:14], values[14], values[15]
+
+    @classmethod
+    def decode(cls, msg: Any) -> _Px4Esc | None:
+        """Paket MAVLink2 değilse veya CRC tutmuyorsa ``None``."""
+        from pymavlink.generator.mavcrc import x25crc
+
+        name, fmt, crc_extra = PX4_ESC_MESSAGES[msg.get_type()]
+        buf = bytes(msg.get_msgbuf() or b"")
+        if len(buf) < 12 or buf[0] != 0xFD:
+            return None
+        end = 10 + buf[1]
+        if x25crc(buf[1:end] + bytes([crc_extra])).crc != int.from_bytes(buf[end : end + 2], "little"):
+            return None
+        size = struct.calcsize(fmt)  # sondaki sıfırlar gönderilmez, sonradan eklenen alanlar yok sayılır
+        return cls(name, struct.unpack(fmt, buf[10:end].ljust(size, b"\0")[:size]), msg)
+
+    def get_type(self) -> str:
+        return self._name
+
+    def get_msgbuf(self) -> Any:
+        return self._msg.get_msgbuf()
+
+    def get_srcSystem(self) -> int:  # noqa: N802 — pymavlink arayüzü
+        return int(self._msg.get_msgbuf()[5])
+
+
 class _Window:
-    """Zaman pencereli değer kuyruğu."""
+    """Zaman pencereli değer kuyruğu.
+
+    Pencere başlangıcından önceki son örnek de tutulur. Böylece mesaj aralığı pencereden uzun olsa da
+    (PX4 telsizde ``VIBRATION`` mesajını 10 sn'de bir gönderir) ardışık iki örnek pencereyi doldurur.
+    """
 
     def __init__(self, span_s: float) -> None:
         self.span = span_s
@@ -50,7 +141,7 @@ class _Window:
 
     def add(self, t: float, v: float) -> None:
         self.q.append((t, v))
-        while self.q and self.q[0][0] < t - self.span:
+        while len(self.q) > 1 and self.q[1][0] <= t - self.span:
             self.q.popleft()
 
     def values(self) -> list[float]:
@@ -59,10 +150,6 @@ class _Window:
     def covers(self, t: float, frac: float = 0.8) -> bool:
         """Pencere yeterince dolu mu (ilk örnek en az span·frac önce mi)?"""
         return bool(self.q) and t - self.q[0][0] >= self.span * frac
-
-    def median(self) -> float | None:
-        v = sorted(self.values())
-        return v[len(v) // 2] if v else None
 
     def frac_above(self, thr: float) -> float:
         v = self.values()
@@ -84,6 +171,15 @@ class LiveMonitor:
     _link_lost: bool = False
     _unsigned_noted: bool = False
     _vehicle_sys: int | None = None
+    _mav_type: int | None = None
+    _gps_seen: bool = False
+    _data_t: dict[str, float] = field(default_factory=dict)  # veri grubu → son mesaj zamanı
+    _data_from: float | None = None  # verinin beklenmeye başladığı an (ilk heartbeat veya yeniden bağlanma)
+    _partial_noted: set[str] = field(default_factory=set)  # eksik olduğu bildirilen gruplar
+    _spun: set[int] = field(default_factory=set)  # arm'dan beri döndüğü görülen motorlar
+    _params: dict[str, float] = field(default_factory=dict)  # hücre sayısını gösteren araç parametreleri
+    _measured_cells: int | None = None  # tek tek ölçülen hücreler (BATTERY_STATUS)
+    _other_cells: int | None = None  # hücre sayısı voltajdan kesin çıkarılamıyorsa ikinci olasılık
 
     # ------------------------------------------------------------------ yardımcılar
     def _w(self, name: str, span: float) -> _Window:
@@ -95,11 +191,12 @@ class LiveMonitor:
         v = self.cfg.get(name, {})
         return v if isinstance(v, dict) else {}
 
-    def _alert(self, t: float, code: str, sev: Severity, msg: str) -> LiveAlert | None:
-        last = self._last_alert.get(code)
+    def _alert(self, t: float, code: str, sev: Severity, msg: str, key: str = "") -> LiveAlert | None:
+        """Aynı uyarı (``key`` verilirse aynı kod ve aynı ``key``) ``cooldown_s`` içinde tekrarlanmaz."""
+        last = self._last_alert.get(code + key)
         if last is not None and t - last < self.cooldown_s:
             return None
-        self._last_alert[code] = t
+        self._last_alert[code + key] = t
         a = LiveAlert(t, code, sev, msg)
         self.alerts.append(a)
         return a
@@ -112,24 +209,29 @@ class LiveMonitor:
     def feed(self, msg: Any, t: float | None = None) -> list[LiveAlert]:
         """Bir MAVLink mesajını işler; bu mesajla oluşan yeni uyarıları döndürür."""
         t = float(t if t is not None else getattr(msg, "_timestamp", None) or time.time())
+        if msg.get_type() in PX4_ESC_MESSAGES:
+            msg = _Px4Esc.decode(msg) or msg
         typ = msg.get_type()
         sysid = msg.get_srcSystem()
         out: list[LiveAlert] = []
         self.state["packets"] = self.state.get("packets", 0) + 1
         buf = msg.get_msgbuf() if hasattr(msg, "get_msgbuf") else None
-        if buf and buf[0] == 0xFD and not (buf[2] & 0x01):
+        if buf and not (buf[0] == 0xFD and buf[2] & 0x01):  # MAVLink1 hiç imzalanamaz
             self.state["unsigned"] = self.state.get("unsigned", 0) + 1
         if typ == "HEARTBEAT":
             out += self._heartbeat(msg, t, sysid)
-        if self._vehicle_sys is not None and sysid != self._vehicle_sys:
+        if sysid != self._vehicle_sys:
             return out  # başka sistemlerin (GCS, diğer araçlar) telemetrisi bu aracın durumu değil
-        handler = getattr(self, f"_m_{typ.lower()}", None)
+        if typ in _GROUP_OF:
+            self._data_t[_GROUP_OF[typ]] = t
+        name = "esc_telemetry" if typ.startswith("ESC_TELEMETRY_") else typ.lower()
+        handler = getattr(self, f"_m_{name}", None)
         if handler is not None:
             out += [a for a in handler(msg, t) if a is not None]
         return out
 
     def tick(self, t: float | None = None) -> list[LiveAlert]:
-        """Mesaj gelmese de çağrılır: bağlantı kaybını tespit eder."""
+        """Mesaj gelmese de çağrılır: bağlantı kaybını ve veri göndermeyen bağlantıyı tespit eder."""
         t = float(t if t is not None else time.time())
         hb_timeout = float(self._sec("live").get("heartbeat_timeout_s", 3.0))
         if self._last_hb is not None and t - self._last_hb > hb_timeout and not self._link_lost:
@@ -141,7 +243,33 @@ class LiveMonitor:
                 f"{t - self._last_hb:.0f} sn'dir araçtan heartbeat gelmiyor (telemetri bağlantısı koptu).",
             )
             return [a] if a else []
-        return []
+        return [] if self._link_lost else self._missing_data(t)
+
+    def _missing_data(self, t: float) -> list[LiveAlert]:
+        """Heartbeat var ama kuralların beslendiği mesajlar yok: izleme sessizce kör kalmasın."""
+        if self._data_from is None:
+            return []
+        wait = float(self._sec("live").get("no_data_timeout_s", 10.0))
+        age = {g: t - max(self._data_t.get(g, self._data_from), self._data_from) for g in DATA_GROUPS}
+        if min(age.values()) > wait:
+            hint = (
+                "PX4'te bu bağlantının MAVLink akış ayarını (MAV_n_MODE, MAV_n_RATE) denetleyin."
+                if self.state.get("autopilot") == "px4"
+                else "ArduPilot veriyi yalnızca istenince gönderir: yer istasyonunu açın veya --request-hz 4 ekleyin."
+            )
+            a = self._alert(t, "LIVE_NO_DATA", Severity.WARNING,
+                            f"Araç bağlı ama telemetri verisi göndermiyor; hiçbir uyarı üretilemez. {hint}")  # fmt: skip
+            return [a] if a else []
+        # Seyrek gönderilen mesaj (PX4 telsizde 10 sn'de bir) birkaç kez kaybolabilir: daha uzun beklenir
+        missing = {g for g, s in age.items() if s > 3 * wait}
+        new, self._partial_noted = missing - self._partial_noted, missing
+        if not new:
+            return []
+        self._last_alert.pop("LIVE_NO_DATA", None)
+        a = self._alert(t, "LIVE_NO_DATA", Severity.INFO,
+                        f"Araçtan gelmeyen veri: {', '.join(g for g in DATA_GROUPS if g in new)}. "
+                        "Bunlara bağlı uyarılar üretilemez.")  # fmt: skip
+        return [a] if a else []
 
     # ------------------------------------------------------------------ mesaj işleyiciler
     def _heartbeat(self, m: Any, t: float, sysid: int) -> list[LiveAlert]:
@@ -153,6 +281,8 @@ class LiveMonitor:
         if sysid != self._vehicle_sys:
             return []
         out: list[LiveAlert] = []
+        if self._data_from is None or self._link_lost:
+            self._data_from = t
         if self._link_lost:
             self._link_lost = False
             self._last_alert.pop("LIVE_LINK_LOST", None)
@@ -160,6 +290,7 @@ class LiveMonitor:
             if a:
                 out.append(a)
         self._last_hb = t
+        self._mav_type = int(m.type)
         ap = int(m.autopilot)
         self.state["autopilot"] = (
             "px4" if ap == PX4_AUTOPILOT else "ardupilot" if ap == AP_AUTOPILOT else str(ap)
@@ -168,6 +299,7 @@ class LiveMonitor:
         self.state["armed"] = bool(int(m.base_mode) & MAV_STATE_ARMED_FLAG)
         self.state["custom_mode"] = int(m.custom_mode)
         if was != self.armed:
+            self._spun.clear()
             a = self._alert(t, "LIVE_ARMED" if self.armed else "LIVE_DISARMED", Severity.INFO,
                             "Araç arm edildi." if self.armed else "Araç disarm edildi.")  # fmt: skip
             self._last_alert.pop("LIVE_DISARMED" if self.armed else "LIVE_ARMED", None)
@@ -183,18 +315,15 @@ class LiveMonitor:
                 t,
                 "LIVE_UNSIGNED",
                 Severity.INFO,
-                "Telemetri paketleri imzasız (MAVLink2 imzalama kapalı). Telsiz frekansına erişen biri araca komut "
-                "gönderebilir.",
+                "Telemetri paketleri imzasız (MAVLink2 imzalama kapalı veya MAVLink1 kullanılıyor). Telsiz "
+                "frekansına erişen biri araca komut gönderebilir.",
             )
             if a:
                 out.append(a)
         return out
 
     def _m_vibration(self, m: Any, t: float) -> list[LiveAlert | None]:
-        c = self._sec("vibration")
-        px4 = self.state.get("autopilot") == "px4"
-        warn = float(c.get("px4_warn", 10.0) if px4 else c.get("warn", 30.0))
-        crit = float(c.get("px4_critical", 20.0) if px4 else c.get("critical", 60.0))
+        warn, crit = vibration_limits(self.state.get("autopilot"), self.cfg)
         vmax = max(float(m.vibration_x), float(m.vibration_y), float(m.vibration_z))
         self.state["vibe"] = (
             round(float(m.vibration_x), 1),
@@ -205,7 +334,7 @@ class LiveMonitor:
         w.add(t, vmax)
         out: list[LiveAlert | None] = []
         if self.armed and w.covers(t):
-            med = w.median() or 0.0
+            med = statistics.median_low(w.values())  # iki örnek varsa ikisi de yüksek olmalı
             if med > crit:
                 out.append(self._alert(t, "LIVE_VIB_CRITICAL", Severity.CRITICAL,
                                        f"Titreşim çok yüksek: {med:.0f} m/s² (sınır {crit:.0f}). İnişi düşünün."))  # fmt: skip
@@ -230,25 +359,93 @@ class LiveMonitor:
         rem = int(m.battery_remaining)
         self.state.update(voltage=round(v, 2), current=cur, remaining=rem if rem >= 0 else None)
         c = self._sec("battery")
-        cells = int(c.get("cells") or 0) or self.state.get("cells")
-        if not cells:
-            cells = max(1, math.ceil(v / 4.25))
-            if v / cells < 3.0:
-                return []
-            self.state["cells"] = cells
-        w = self._w("cellv", float(c.get("low_cell_window_s", 2.0)))
-        w.add(t, v / cells)
-        self.state["cell_v"] = round(v / cells, 2)
+        w = self._w("pack_v", float(c.get("low_cell_window_s", 2.0)))
+        w.add(t, v)
+        out: list[LiveAlert | None] = [self._update_cells(t, v, min(w.values()))]
+        cells = self.state.get("cells")
+        if cells:
+            self.state["cell_v"] = round(v / cells, 2)
         if not (self.armed and w.covers(t, 0.5)):
-            return []
-        med = w.median() or 99.0
+            return out
+        pack = statistics.median_high(w.values())  # iki örnek varsa ikisi de düşük olmalı
+        med = pack / (cells or 1)
+        if med < float(c.get("cell_impossible_v", 2.0)):
+            out.append(self._alert(t, "LIVE_BAT_INVALID", Severity.INFO,
+                                   f"Batarya voltajı ölçülmüyor ({pack:.1f} V okunuyor); batarya uyarıları üretilemez."))  # fmt: skip
+            return out
+        if not cells:
+            return out
         warn, crit = float(c.get("cell_warn_v", 3.5)), float(c.get("cell_critical_v", 3.3))
+        if self._other_cells and pack / self._other_cells < crit:
+            out.append(self._cells_unsure(t, pack))
         if med < crit:
-            return [self._alert(t, "LIVE_BAT_CRITICAL", Severity.CRITICAL,
-                                f"Hücre voltajı kritik: {med:.2f} V ({cells}S, paket {med * cells:.1f} V). Hemen inin.")]  # fmt: skip
-        if med < warn:
-            return [self._alert(t, "LIVE_BAT_LOW", Severity.WARNING,
-                                f"Hücre voltajı düşük: {med:.2f} V ({cells}S). Dönüşü planlayın.")]  # fmt: skip
+            out.append(self._alert(t, "LIVE_BAT_CRITICAL", Severity.CRITICAL,
+                                   f"Hücre voltajı kritik: {med:.2f} V ({cells}S, paket {pack:.1f} V). Hemen inin."))  # fmt: skip
+        elif med < warn:
+            out.append(self._alert(t, "LIVE_BAT_LOW", Severity.WARNING,
+                                   f"Hücre voltajı düşük: {med:.2f} V ({cells}S). Dönüşü planlayın."))  # fmt: skip
+        return out
+
+    def _update_cells(self, t: float, v: float, steady: float) -> LiveAlert | None:
+        """Hücre sayısı: ayar > ölçülen hücreler > araç parametreleri > voltajdan tahmin.
+
+        Tahmin, bağlanıldığında batarya dolu sayılarak yapılır ve yalnızca büyür: ``steady`` (son 2 sn'nin en
+        düşük voltajı) hücre başına sınırı aşıyorsa paket daha büyüktür. Voltaj uçuşta düştüğü için küçülmez.
+        """
+        c = self._sec("battery")
+        full = float(c.get("cell_full_v", 4.2))
+        known = (
+            int(c.get("cells") or 0) or self._measured_cells or cells_from_params(self._params, v, full) or 0
+        )
+        if known:
+            self.state["cells"], self._other_cells = known, None
+            return None
+        n = cells_from_voltage(steady, full)
+        if n is None or n <= int(self.state.get("cells") or 0):
+            return None
+        self.state["cells"], self._other_cells = n, None
+        # Uçuş ortasında bağlanıldıysa 19.5 V, dolu 5S de boşalmış 6S de olabilir. Dururken belirsizlik yoktur:
+        # yük altında olmayan 3.3 V'luk hücre tamamen boştur, araç zaten kalkamaz.
+        other = next((k for k in COMMON_CELLS if k > n), None)
+        if self.armed and other and v / other >= 3.0:
+            self._other_cells = other
+            return self._cells_unsure(t, v)
+        return None
+
+    def _cells_unsure(self, t: float, v: float) -> LiveAlert | None:
+        n, other = int(self.state["cells"]), int(self._other_cells or 1)
+        low = v / other < float(self._sec("battery").get("cell_critical_v", 3.3))
+        if low:  # en kötü durum bir kez bildirilir ve bekleme süresine takılmaz
+            self._other_cells = None
+            self._last_alert.pop("LIVE_BAT_CELLS_UNSURE", None)
+        return self._alert(
+            t,
+            "LIVE_BAT_CELLS_UNSURE",
+            Severity.WARNING,
+            f"Hücre sayısı kesin değil: {v:.1f} V paket {n}S ise {v / n:.2f} V/hücre, {other}S ise "
+            f"{v / other:.2f} V/hücre{' (kritik)' if low else ''}. {n}S varsayılıyor; doğrusunu --cells ile verin.",
+        )
+
+    def _m_battery_status(self, m: Any, t: float) -> list[LiveAlert | None]:
+        """Hücreleri tek tek ölçemeyen batarya monitörü paketin toplam voltajını ilk hücre alanına yazar."""
+        if int(m.id) == 0:  # SYS_STATUS birinci bataryayı gösterir
+            mv = [int(x) for x in (*m.voltages, *getattr(m, "voltages_ext", ())) if int(x) not in (0, 65535)]
+            real = (
+                mv and max(mv) <= 4500 and (len(mv) > 1 or mv[0] >= 2500)
+            )  # tek ve çok düşük değer: boş giriş
+            self._measured_cells = len(mv) if real else None
+        return []
+
+    def _m_param_value(self, m: Any, t: float) -> list[LiveAlert | None]:
+        name = m.param_id if isinstance(m.param_id, str) else bytes(m.param_id).decode(errors="replace")
+        name = name.rstrip("\0")
+        if name in CELL_PARAMS:
+            value = float(m.param_value)
+            if self.state.get("autopilot") == "px4" and int(m.param_type) == MAV_PARAM_INT32:
+                value = float(
+                    struct.unpack("<i", struct.pack("<f", value))[0]
+                )  # PX4 tamsayının bitlerini yollar
+            self._params[name] = value
         return []
 
     def _m_gps_raw_int(self, m: Any, t: float) -> list[LiveAlert | None]:
@@ -256,6 +453,9 @@ class LiveMonitor:
         fix, sats = int(m.fix_type), int(m.satellites_visible)
         hdop = float(m.eph) / 100.0 if int(m.eph) not in (0, 65535) else None
         self.state.update(gps_fix=fix, sats=sats if sats != 255 else None, hdop=hdop)
+        self._gps_seen = self._gps_seen or fix > 0
+        if not self._gps_seen:  # 0 = GPS takılı değil; sonradan 0'a düşerse bağlantısı kopmuştur
+            return []
         bad = fix < int(c.get("min_fix_type", 3)) or (sats != 255 and sats < int(c.get("min_sats_warn", 6)))
         w = self._w("gps_bad", float(c.get("min_bad_duration_s", 2.0)))
         w.add(t, 1.0 if bad else 0.0)
@@ -265,9 +465,18 @@ class LiveMonitor:
         return []
 
     def _m_ekf_status_report(self, m: Any, t: float) -> list[LiveAlert | None]:
+        """ArduPilot."""
+        return self._ekf(
+            t, m.velocity_variance, m.pos_horiz_variance, m.pos_vert_variance, m.compass_variance
+        )
+
+    def _m_estimator_status(self, m: Any, t: float) -> list[LiveAlert | None]:
+        """PX4: yenilik testi oranları (1 = ölçüm reddedilir)."""
+        return self._ekf(t, m.vel_ratio, m.pos_horiz_ratio, m.pos_vert_ratio, m.mag_ratio)
+
+    def _ekf(self, t: float, *ratios: Any) -> list[LiveAlert | None]:
         c = self._sec("ekf")
-        r = max(float(m.velocity_variance), float(m.pos_horiz_variance), float(m.pos_vert_variance),
-                float(m.compass_variance))  # fmt: skip
+        r = max((float(v) for v in ratios if math.isfinite(v)), default=0.0)
         self.state["ekf"] = round(r, 2)
         w = self._w("ekf", 1.0)
         w.add(t, r)
@@ -280,45 +489,91 @@ class LiveMonitor:
             ]
         return []
 
-    def _esc_temps(self, m: Any, t: float) -> list[LiveAlert | None]:
+    def _m_esc_telemetry(self, m: Any, t: float) -> list[LiveAlert | None]:
+        """ArduPilot: ``ESC_TELEMETRY_1_TO_4``, ``_5_TO_8`` ... (32 ESC'ye kadar aynı biçim)."""
+        first = int(m.get_type().split("_")[2])
+        real = self._real_escs(first, m.temperature, m.rpm, m.voltage, m.count)
+        return self._esc(
+            t, {first + i: int(m.rpm[i]) for i in real}, {first + i: float(m.temperature[i]) for i in real}
+        )
+
+    def _m_esc_status(self, m: Any, t: float) -> list[LiveAlert | None]:
+        """PX4: devir (ters dönen motorda eksi)."""
+        first = int(m.index) + 1
+        real = self._real_escs(first, m.rpm, m.voltage, m.current)
+        return self._esc(t, {first + i: abs(int(m.rpm[i])) for i in real}, {})
+
+    def _m_esc_info(self, m: Any, t: float) -> list[LiveAlert | None]:
+        """PX4: sıcaklık (0.01 °C)."""
+        first = int(m.index) + 1
+        temp = {first + i: int(v) for i, v in enumerate(m.temperature) if first + i <= int(m.count)}
+        return self._esc(t, {}, {k: v / 100.0 for k, v in temp.items() if v not in (0, INT16_MAX)})
+
+    def _real_escs(self, first: int, *fields: Any) -> list[int]:
+        """Mesajlar dörtlü gruptur; araçta olmayan ESC'lerin alanları hep sıfırdır."""
+        known = self.state.get("esc_rpm", {})
+        return [i for i in range(4) if first + i in known or any(f[i] for f in fields)]
+
+    def _esc(self, t: float, rpm: dict[int, int], temp: dict[int, float]) -> list[LiveAlert | None]:
         c = self._sec("esc")
-        temps = [int(x) for x in m.temperature]
-        rpm = [int(x) for x in m.rpm]
-        base = 0 if m.get_type().endswith("1_TO_4") else 4 if m.get_type().endswith("5_TO_8") else 8
-        esc = dict(self.state.get("esc_temp", {}))
-        esc.update({base + i + 1: v for i, v in enumerate(temps)})
-        self.state["esc_temp"] = esc
-        rp = dict(self.state.get("esc_rpm", {}))
-        rp.update({base + i + 1: v for i, v in enumerate(rpm)})
-        self.state["esc_rpm"] = rp
+        rp = self.state["esc_rpm"] = {**self.state.get("esc_rpm", {}), **rpm}
+        self.state["esc_temp"] = {**self.state.get("esc_temp", {}), **{k: round(v) for k, v in temp.items()}}
         warn, crit = float(c.get("temp_warn_c", 85.0)), float(c.get("temp_critical_c", 105.0))
         out: list[LiveAlert | None] = []
-        for k, v in esc.items():
+        for k, v in temp.items():
             w = self._w(f"esct{k}", float(c.get("temp_min_duration_s", 2.0)))
-            w.add(t, float(v))
-            if w.covers(t, 0.5) and min(w.values()) > crit:
+            w.add(t, v)
+            if not w.covers(t, 0.5):
+                continue
+            if min(w.values()) > crit:
+                out.append(self._alert(t, f"LIVE_ESC_TEMP_{k}", Severity.CRITICAL,
+                                       f"ESC {k} sıcaklığı kritik: {v:.0f} °C."))  # fmt: skip
+            elif min(w.values()) > warn:
                 out.append(
-                    self._alert(
-                        t, f"LIVE_ESC_TEMP_{k}", Severity.CRITICAL, f"ESC {k} sıcaklığı kritik: {v} °C."
-                    )
+                    self._alert(t, f"LIVE_ESC_TEMP_{k}", Severity.WARNING, f"ESC {k} sıcak: {v:.0f} °C.")
                 )
-            elif w.covers(t, 0.5) and min(w.values()) > warn:
-                out.append(self._alert(t, f"LIVE_ESC_TEMP_{k}", Severity.WARNING, f"ESC {k} sıcak: {v} °C."))
-        if self.armed and rp:
-            spinning = [v for v in rp.values() if v > 500]
-            stopped = [k for k, v in rp.items() if v == 0]
-            if spinning and stopped and len(spinning) >= 2:
-                out.append(self._alert(t, "LIVE_ESC_DROPOUT", Severity.CRITICAL,
-                                       f"Motor {', '.join(map(str, stopped))} durdu (RPM 0), diğerleri dönüyor."))  # fmt: skip
+        pmax = float(self._sec("motors").get("pwm_max", 2000.0))
+        idle = 1000.0 + float(c.get("dropout_min_output", 0.2)) * (pmax - 1000.0)
+        # en düşük devir istenen motor (hızlı alçalma) durmuş sayılmaz
+        commands = zip(MOTOR_OUTPUTS.get(self._mav_type or 0, ()), self.state.get("motors", []), strict=False)
+        low = {k for k, pwm in commands if 0 < pwm < idle}
+        stopped = []
+        if self.armed:
+            self._spun |= {k for k, v in rpm.items() if v > 500}
+        never = self._never_spun()
+        for k, v in rpm.items():
+            for name, group, span in (
+                ("esc0", self._spun, float(c.get("dropout_min_s", 0.3))),
+                ("esc_start", never, float(c.get("motor_start_s", 3.0))),
+            ):
+                w = self._w(f"{name}_{k}", span)
+                w.add(t, 1.0 if v == 0 and k in group and k not in low else 0.0)
+                if w.covers(t) and min(w.values()) > 0:  # telemetride tek bir eksik örnek motor durması değil
+                    stopped.append(k)
+        if self.armed and stopped and sum(v > 500 for v in rp.values()) >= 2:
+            out.append(self._alert(t, "LIVE_ESC_DROPOUT", Severity.CRITICAL,
+                                   f"Motor {', '.join(map(str, stopped))} durdu (RPM 0), diğerleri dönüyor."))  # fmt: skip
         return out
 
-    _m_esc_telemetry_1_to_4 = _esc_temps
-    _m_esc_telemetry_5_to_8 = _esc_temps
+    def _never_spun(self) -> set[int]:
+        """Arm'dan beri hiç dönmeyen motorlar: dönen ESC, araçtaki motor sayısından az olmalı.
+
+        Hexada 7-8 gibi boş yuvalar da hep 0 devir gösterir; dönen motor sayısı tamsa bunlar motor değildir.
+        Motorlar 5'ten başlayan ESC'lere bağlıysa (AUX çıkışları) dönmeyen de o grupta aranır.
+        """
+        motors = MOTOR_OUTPUTS.get(self._mav_type or 0, ())
+        if not self._spun or len(self._spun) >= len(motors):
+            return set()
+        first = (min(self._spun) - 1) // 4 * 4
+        expected = {first + k for k in motors}
+        return expected - self._spun if self._spun <= expected else set()
 
     def _m_servo_output_raw(self, m: Any, t: float) -> list[LiveAlert | None]:
+        channels = MOTOR_OUTPUTS.get(self._mav_type or 0, ())
+        if not channels or int(m.port) != 0:  # port 1: 17. ve sonraki çıkışlar (PX4'te AUX)
+            return []
         c = self._sec("motors")
-        n = int(c.get("motor_count", 0) or 0) or int(self.state.get("motor_count", 0) or 0) or 4
-        outs = [int(getattr(m, f"servo{i}_raw")) for i in range(1, n + 1)]
+        outs = [int(getattr(m, f"servo{i}_raw", 0)) for i in channels]
         self.state["motors"] = outs
         pmax = float(c.get("pwm_max", 2000.0))
         sat = any(o >= pmax - float(c.get("saturation_margin_pwm", 50)) for o in outs if o > 0)
@@ -330,22 +585,23 @@ class LiveMonitor:
             and w.frac_above(0.5) > max(0.2, float(c.get("saturation_fraction_warn", 0.02)))
         ):
             return [self._alert(t, "LIVE_MOT_SATURATION", Severity.WARNING,
-                                f"Motorlar doyumda (son 10 sn'nin %{w.frac_above(0.5) * 100:.0f}'i). İtki payı kalmadı.")]  # fmt: skip
+                                f"Motorlar doyumda (son 10 sn'nin %{w.frac_above(0.5) * 100:.0f} kadarı). İtki payı kalmadı.")]  # fmt: skip
         return []
 
     def _m_power_status(self, m: Any, t: float) -> list[LiveAlert | None]:
         vcc = int(m.Vcc) / 1000.0
-        if vcc <= 0:
+        if vcc < VCC_NOT_MEASURED_V:
             return []
         self.state["vcc"] = round(vcc, 2)
         c = self._sec("power")
-        if vcc < float(c.get("vcc_min", 4.8)) or vcc > float(c.get("vcc_max", 5.3)):
+        low, high = float(c.get("vcc_min", 4.8)), float(c.get("vcc_max", 5.5))
+        if not low <= vcc <= high:
             return [
                 self._alert(
                     t,
                     "LIVE_VCC",
                     Severity.WARNING,
-                    f"Uçuş kontrolcüsü besleme voltajı {vcc:.2f} V (normal 4.8–5.3 V).",
+                    f"Uçuş kontrolcüsü besleme voltajı {vcc:.2f} V (normal {low}–{high} V).",
                 )
             ]
         return []
@@ -370,9 +626,9 @@ class LiveMonitor:
         text = m.text if isinstance(m.text, str) else bytes(m.text).decode(errors="replace")
         text = text.rstrip("\x00").strip()
         if sev <= 3 and text:  # EMERGENCY..ERROR
-            self._last_alert.pop("LIVE_STATUSTEXT", None)  # farklı mesajlar bastırılmasın
-            return [self._alert(t, "LIVE_STATUSTEXT", Severity.CRITICAL if sev <= 2 else Severity.WARNING,
-                                f"Araç mesajı: {text}")]  # fmt: skip
+            # Arm denetimleri ("PreArm: ...") yerdeyken kritik önemle gelir; uçuşta bir acil durum değildir
+            level = Severity.CRITICAL if sev <= 2 and self.armed else Severity.WARNING
+            return [self._alert(t, "LIVE_STATUSTEXT", level, f"Araç mesajı: {text}", key=text)]
         return []
 
 
@@ -383,41 +639,105 @@ def run(
     duration_s: float | None = None,
     record: str | None = None,
     on_update: Any = None,
+    request_hz: int | None = None,
 ) -> LiveMonitor:
     """Bağlantıyı açar ve ``duration_s`` (None: Ctrl+C'ye kadar) boyunca mesajları izler.
 
     ``on_update(monitor, yeni_uyarılar)`` her mesaj grubundan sonra çağrılır (arayüz güncellemesi için).
-    ``record`` verilirse ham akış .tlog olarak kaydedilir.
+    ``record`` verilirse ham akış .tlog olarak kaydedilir. ``request_hz`` verilirse araçtan veri akışları bu
+    hızda istenir (ArduPilot); verilmezse yalnızca dinlenir, araca hiçbir paket gönderilmez.
     """
-    from pymavlink import mavutil
-
     mon = LiveMonitor(cfg=cfg or {})
-    is_file = connection.lower().endswith((".tlog", ".tlog.gz"))
-    conn = mavutil.mavlink_connection(connection, baud=baud, dialect="ardupilotmega", robust_parsing=True)
-    rec = open(record, "wb") if record else None  # noqa: SIM115 — döngü boyunca açık kalır
+    replay = Path(connection).is_file() or connection.lower().endswith(".tlog")
+    if replay and request_hz:
+        raise ValueError("kayıt yeniden oynatılırken araçtan veri istenemez (--request-hz)")
+    messages = _replay(connection) if replay else _receive(connection, baud, request_hz)
+    rec: BinaryIO | None = None
     t_start = time.time()
     try:
-        while duration_s is None or time.time() - t_start < duration_s:
-            msg = conn.recv_match(blocking=not is_file, timeout=0.2)
-            if msg is not None and msg.get_type() == "BAD_DATA":
-                continue
+        for msg in messages:
+            if record and rec is None:  # bağlantı açılamadıysa boş kayıt dosyası bırakma
+                rec = open(record, "wb")  # noqa: SIM115 — döngü boyunca açık kalır
             if rec is not None and msg is not None:
                 # .tlog biçimi: 8 bayt büyük endian µs zaman damgası + ham paket
                 ts_us = int(float(getattr(msg, "_timestamp", 0.0) or time.time()) * 1e6)
                 rec.write(struct.pack(">Q", ts_us) + bytes(msg.get_msgbuf()))
-            if is_file:  # yeniden oynatma: kayıttaki zaman damgaları kullanılır
-                if msg is None:
-                    break
+            if replay:  # yeniden oynatma: kayıttaki zaman damgaları kullanılır
                 ts = float(getattr(msg, "_timestamp", 0.0))
                 new = mon.tick(ts) + mon.feed(msg, ts)  # önce: önceki heartbeat'ten bu yana kopma var mı?
             else:
                 new = (mon.feed(msg) if msg is not None else []) + mon.tick()
             if on_update is not None:
                 on_update(mon, new)
+            if duration_s is not None and time.time() - t_start >= duration_s:
+                break
     except KeyboardInterrupt:
         pass
     finally:
+        messages.close()
         if rec is not None:
             rec.close()
-        conn.close()
     return mon
+
+
+def _replay(path: str) -> Generator[Any, None, None]:
+    from fla.parsers.tlog import read_tlog
+
+    yield from read_tlog(path)
+
+
+def _open(connection: str, baud: int) -> Any:
+    from pymavlink import mavutil
+
+    sysid, compid = GCS_IDS
+    conn = mavutil.mavlink_connection(connection, baud=baud, dialect="ardupilotmega", robust_parsing=True,
+                                      source_system=sysid, source_component=compid, retries=1)  # fmt: skip
+
+    def closed() -> None:
+        raise ConnectionResetError("karşı uç bağlantıyı kapattı")
+
+    # pymavlink kapanan TCP bağlantısında beklemeden boş döner ve her okumada stdout'a satır yazar
+    conn.handle_eof = conn.handle_disconnect = closed
+    return conn
+
+
+def _receive(connection: str, baud: int, request_hz: int | None = None) -> Generator[Any, None, None]:
+    """Canlı bağlantıdan mesaj üretir; 0,2 sn içinde mesaj gelmezse (veya bozuk bayt gelirse) ``None``.
+
+    İlk bağlantı kurulamazsa ``OSError``. Sonradan kapanan bağlantı yeniden kurulana kadar denenir; bu sırada
+    ``None`` üretilir ki bağlantı kaybı bildirilsin.
+
+    ``request_hz`` verilirse aracın ilk heartbeat'inde ve veri kesildikçe ``REQUEST_DATA_STREAM`` gönderilir.
+    Heartbeat gönderilmez: araç bu programı yer istasyonu sanıp GCS failsafe'ini ertelememeli.
+    """
+    conn = _open(connection, baud)
+    vehicle: int | None = None
+    waiting_since = -math.inf
+    try:
+        while True:
+            try:
+                if conn is None:
+                    conn = _open(connection, baud)
+                    waiting_since = -math.inf
+                msg = conn.recv_match(blocking=True, timeout=0.2)
+            except OSError:
+                if conn is not None:
+                    conn.close()
+                conn = None
+                yield None
+                time.sleep(RECONNECT_S)
+                continue
+            if request_hz and msg is not None:
+                typ, now = msg.get_type(), time.monotonic()
+                if typ in _GROUP_OF and msg.get_srcSystem() == vehicle:
+                    waiting_since = now
+                elif typ == "HEARTBEAT" and msg.get_srcComponent() == 1 and int(msg.type) != MAV_TYPE_GCS:
+                    vehicle = vehicle or msg.get_srcSystem()
+                    if msg.get_srcSystem() == vehicle and now - waiting_since > REQUEST_RETRY_S:
+                        conn.mav.request_data_stream_send(vehicle, 1, ALL_STREAMS, request_hz, 1)
+                        waiting_since = now
+            # None da iletilir: yalnızca gürültü gelen hatta da bağlantı kaybı denetlenmeli
+            yield None if msg is not None and msg.get_type() == "BAD_DATA" else msg
+    finally:
+        if conn is not None:
+            conn.close()

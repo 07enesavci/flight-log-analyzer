@@ -278,9 +278,11 @@ def _simulate(cfg: SimConfig, land_at: float | None) -> SimFlight:
     roll_des = _smooth(roll_des, 0.15, fs)
     pitch_des = _smooth(pitch_des, 0.15, fs)
 
-    roll = _lowpass(roll_des, 0.06, fs) + rng.normal(0, 0.25, n) * airborne
-    pitch = _lowpass(pitch_des, 0.06, fs) + rng.normal(0, 0.25, n) * airborne
-    yaw = _lowpass(yaw_des, 0.15, fs) + rng.normal(0, 0.4, n) * airborne
+    # Küçük tutum düzeltmeleri gerçek uçuşlarda ~1.5 Hz'dir. Örnekten örneğe bağımsız gürültü, jiroskopta
+    # gerçekte olmayan 20 °/s'lik bir titreşim üretirdi.
+    roll = _lowpass(roll_des, 0.06, fs) + 0.25 * _colored(rng, n, 0.08, fs) * airborne
+    pitch = _lowpass(pitch_des, 0.06, fs) + 0.25 * _colored(rng, n, 0.08, fs) * airborne
+    yaw = _lowpass(yaw_des, 0.15, fs) + 0.4 * _colored(rng, n, 0.15, fs) * airborne
     if wind > 0:
         roll += gust
         pitch += _colored(rng, n, 0.4, fs) * wind * 0.27 * airborne

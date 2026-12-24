@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+
+import numpy as np
 import pytest
 
 from fla.sim.scenarios import SCENARIOS
@@ -50,6 +53,20 @@ def test_no_analyzer_errors(analyzed) -> None:  # type: ignore[no-untyped-def]
             assert not errors, f"{s.name}/{fmt}: {errors}"
 
 
+def test_computed_numbers_have_no_fixed_suffix(analyzed) -> None:  # type: ignore[no-untyped-def]
+    """Türkçe ek sayıya göre değişir (%5'i, %6'sı, %40'ı); hesaplanan sayıya sabit ek yazılamaz.
+
+    Metinde hep aynı yazılan yüzdelik adları (%95'lik, %99'luk) hesaplanan sayı değildir.
+    """
+    from fla.narrative import build_narrative
+
+    for s in SCENARIOS:
+        r = analyzed(s.name)
+        n = build_narrative(r)
+        for text in [*(f.description for f in r.findings), n["general"], n["security"]]:
+            assert not re.search(r"%\d+(\.\d+)?'(?!lik |luk )", text), f"{s.name}: {text}"
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("seed", [1, 2])
 def test_other_seeds(seed, tmp_path) -> None:  # type: ignore[no-untyped-def]
@@ -58,3 +75,16 @@ def test_other_seeds(seed, tmp_path) -> None:  # type: ignore[no-untyped-def]
     for sc in SCENARIOS:
         r = analyze_path(str(sc.write(tmp_path, seed=seed)), use_cache=False)
         _check(r, sc)
+
+
+def test_simulated_hover_shakes_no_more_than_a_real_one(analyzed) -> None:  # type: ignore[no-untyped-def]
+    """Gerçek normal uçuşlarda (30 PX4, 6 ArduPilot) tutum titreşimi ~1.5 Hz ve 10 °/s'nin altındadır.
+
+    Her örnekte bağımsız açı gürültüsü ±23 °/s'lik sahte bir salınım üretir.
+    """
+    log = analyzed("normal_hover", "bin").log
+    imu, att = log.imu.loc[20:60], log.attitude.loc[20:60]
+    for gyr, axis in (("gyr_x", "roll"), ("gyr_y", "pitch")):
+        rate, angle = np.degrees(imu[gyr].std()), att[axis].std()
+        assert rate < 6.0
+        assert 0.5 < rate / (2 * np.pi * angle) < 3.0  # Hz

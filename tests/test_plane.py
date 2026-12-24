@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
+from fla.models import FlightLog
 from fla.parsers import load_log
 from fla.pipeline import analyze_flight
 from fla.sim.dataflash_writer import DataFlashWriter
@@ -60,6 +61,31 @@ def test_plane_parser_tables(tmp_path: Path) -> None:
     assert lg.airspeed is not None and abs(float(lg.airspeed["airspeed"].max()) - 17.3) < 0.1
     assert lg.tecs is not None and {"alt", "alt_dem", "spd", "spd_dem", "thr"} <= set(lg.tecs.columns)
     assert abs(float(lg.tecs["thr"].max()) - 0.55) < 1e-6  # yüzde → 0-1
+
+
+def test_plane_yaw_target_exists_only_in_vertical_flight(tmp_path: Path) -> None:
+    """ArduPlane ileri uçuşta istenen yaw yerine hep 0 yazar; dikey uçuşta (quadplane) gerçek hedefi yazar."""
+    from fla.sim.dataflash_writer import standard_writer
+
+    def load(name: str, hover: bool, yaw_error: float) -> FlightLog:
+        w = standard_writer(["MSG", "ATT", "BARO", "ARM"])
+        w.add_record("MSG", TimeUS=0, Message="ArduPlane V4.6.2 (abcdef12)")
+        t = np.arange(0, 60, 0.1)
+        us, vertical = (t * 1e6).astype(np.int64), hover & (t < 30)
+        w.add_records("ATT", {"TimeUS": us, "Yaw": np.where(vertical, 90.0 - yaw_error, 120.0),
+                              "DesYaw": np.where(vertical, 90.0, 0.0)})  # fmt: skip
+        w.add_records("BARO", {"TimeUS": us, "Alt": np.where(t > 3, 50.0, 0.0)})
+        w.add_record("ARM", TimeUS=1_000_000, ArmState=1)
+        return load_log(w.write(tmp_path / name), use_cache=False)
+
+    plane = load("ucak.bin", False, 0.0)
+    assert plane.attitude is not None and "des_yaw" not in plane.attitude
+    good, bad = load("iyi.bin", True, 0.0), load("kotu.bin", True, 25.0)
+    assert good.attitude is not None and good.attitude["des_yaw"].notna().sum() == 300
+    found = [
+        {f.code for f in analyze_flight(log).findings} & {"ATT_YAW_TRACKING"} for log in (plane, good, bad)
+    ]
+    assert found == [set(), set(), {"ATT_YAW_TRACKING"}]
 
 
 def test_healthy_plane_flight(tmp_path: Path) -> None:

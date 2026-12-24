@@ -26,10 +26,9 @@ def discover() -> dict[str, type[BaseAnalyzer]]:
 
 def get_analyzers(names: list[str] | None = None, exclude: list[str] | None = None) -> list[BaseAnalyzer]:
     reg = discover()
-    if names:
-        unknown = [n for n in names if n not in reg]
-        if unknown:
-            raise KeyError(f"Bilinmeyen analiz modülü: {', '.join(unknown)}. Mevcut: {', '.join(reg)}")
+    unknown = [n for n in [*(names or []), *(exclude or [])] if n not in reg]
+    if unknown:
+        raise KeyError(f"Bilinmeyen analiz modülü: {', '.join(unknown)}. Mevcut: {', '.join(reg)}")
     out = []
     for name, cls in reg.items():
         if names and name not in names:

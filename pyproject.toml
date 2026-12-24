@@ -32,8 +32,9 @@ dependencies = [
     "pyarrow>=14",
     "scipy>=1.11",
     "pymavlink>=2.4.40",
+    "pyserial>=3.5",
     "pyulog>=1.0",
-    "typer>=0.12",
+    "typer>=0.16",
     "rich>=13",
     "plotly>=5.18",
     "folium>=0.15",
@@ -45,7 +46,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-web = ["streamlit>=1.30"]
+web = ["streamlit>=1.34"]
 api = ["fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9"]
 llm = []                                  # yerel LLM sunucusu yeterli (Ollama / OpenAI uyumlu); ek paket gerekmez
 deep = ["torch>=2.1"]
@@ -56,7 +57,8 @@ dev = [
     "ruff>=0.4",
     "mypy>=1.8",
     "pre-commit>=3.5",
-    "httpx>=0.27",
+    "httpx>=0.27",                        # eski Starlette sürümlerinin test istemcisi
+    "httpx2>=2.0",                        # yeni Starlette sürümlerinin test istemcisi
     "types-PyYAML",
 ]
 all = ["flight-log-analyzer[web,api,llm]"]

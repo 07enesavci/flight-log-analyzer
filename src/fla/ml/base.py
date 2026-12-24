@@ -13,18 +13,20 @@ from fla.ml.features import CHANNELS, FEATURE_VERSION
 class AnomalyModel:
     """Normal uçuş pencereleriyle eğitilen, 0-1 arası anomali skoru üreten model.
 
-    Skor kalibrasyonu: eğitim verisinde ham skorun medyanı 0, %99'luk dilimi 0.5
-    olacak şekilde doğrusal ölçeklenir ve [0, 1] aralığına kırpılır. Yani 0.5
-    "normal uçuşların en uç %1'i" düzeyidir; varsayılan eşik 0.6.
+    Skor kalibrasyonu: 0.5, modelin görmediği normal uçuşların en uç %1'idir; varsayılan
+    eşik 0.6. Sınır eğitim verisinde ölçülseydi her yeni uçuş olağan dışı görünürdü, çünkü
+    her uçuşun kendi seviyesi vardır (araç, rüzgâr, sensör). Bu yüzden uçuşlar beş gruba
+    ayrılır ve her grup, kalanlarla eğitilen bir modelle skorlanır (``_unseen_limit``).
 
     Aralık koruması: ağaç/çekirdek tabanlı modeller eğitim aralığının çok dışındaki
     değerleri her zaman yüksek skorlamaz (ör. Isolation Forest yalnızca bölme yapılan
-    eksende izole eder). Bu yüzden herhangi bir öznitelik eğitimde görülen aralığı
-    ``guard_margin`` ölçek biriminden fazla aşarsa skor buna göre yükseltilir:
-    ``0.5 + 0.1 × (aşım / ölçek)``; aşım 1 birim → 0.6 (eşik), 5 birim → 1.0.
+    eksende izole eder). Bu yüzden eğitimde görülen aralığı aşan pencere, aşım kadar yüksek
+    skor alır (``_severity``). Kalibrasyon iki ölçüyü ayrı ayrı değil birleşimini ölçekler;
+    yoksa pencerelerin sırası, yani modelin ayırt etme gücü değişir.
     """
 
     kind: ClassVar[str] = "base"
+    folds: ClassVar[int] = 5
 
     def __init__(self, **params: Any) -> None:
         self.params = params
@@ -34,6 +36,8 @@ class AnomalyModel:
         self.scale_: np.ndarray | None = None
         self.raw_med_ = 0.0
         self.raw_p99_ = 1.0
+        # görülmeyen normal uçuşların %99'luk ``_severity`` değeri (1 = eğitim verisininki)
+        self.unseen_ = 1.0
         self.n_train_ = 0
         self.zmin_: np.ndarray | None = None
         self.zmax_: np.ndarray | None = None
@@ -70,10 +74,16 @@ class AnomalyModel:
         raise NotImplementedError
 
     # ---------------------------------------------------------------- genel arayüz
-    def fit(self, X: np.ndarray, names: list[str]) -> AnomalyModel:
+    def fit(self, X: np.ndarray, names: list[str], flights: np.ndarray | None = None) -> AnomalyModel:
+        """``flights``: her pencerenin ait olduğu uçuşun numarası (kalibrasyon için)."""
         if len(X) < 20:
             raise ValueError(f"Eğitim için çok az pencere ({len(X)}); daha fazla/uzun normal uçuş gerekli.")
         self.names = list(names)
+        self._fit_raw(X)
+        self.unseen_ = self._unseen_limit(X, flights)
+        return self
+
+    def _fit_raw(self, X: np.ndarray) -> None:
         Z = self._prep_fit(X)
         self.zmin_, self.zmax_ = Z.min(axis=0), Z.max(axis=0)
         self._fit(Z)
@@ -83,17 +93,30 @@ class AnomalyModel:
         if self.raw_p99_ - self.raw_med_ < 1e-9:
             self.raw_p99_ = self.raw_med_ + 1e-3
         self.n_train_ = len(X)
-        return self
+
+    def _unseen_limit(self, X: np.ndarray, flights: np.ndarray | None) -> float:
+        """Dışarıda bırakılan uçuşların %99'luk ``_severity`` değeri."""
+        if flights is None or len(np.unique(flights)) < self.folds:
+            # Uçuş sayısı az veya bilinmiyor: pencereler zaman sıralıdır, ardışık dilimler uçuş yerine geçer
+            flights = np.arange(len(X)) * (5 * self.folds) // len(X)
+        left_out_scores = []
+        for part in np.array_split(np.random.default_rng(0).permutation(np.unique(flights)), self.folds):
+            left_out = np.isin(flights, part)
+            m = type(self)(**self.params)
+            m._fit_raw(X[~left_out])
+            left_out_scores.append(m._severity(m._prep(X[left_out])))
+        return max(float(np.percentile(np.concatenate(left_out_scores), 99)), 1.0)
+
+    def _severity(self, Z: np.ndarray) -> np.ndarray:
+        """Eğitim verisinin medyanı 0, %99'luk dilimi 1; eğitim aralığını aşan pencere 1'in üstünde."""
+        inside = (self._raw(Z) - self.raw_med_) / (self.raw_p99_ - self.raw_med_)
+        excess = self.range_excess(Z)
+        return np.maximum(inside, np.where(excess > 0, 1.0 + 0.2 * excess, 0.0))
 
     def score(self, X: np.ndarray) -> np.ndarray:
         if len(X) == 0:
             return np.empty(0)
-        Z = self._prep(X)
-        raw = self._raw(Z)
-        s = np.clip(0.5 * (raw - self.raw_med_) / (self.raw_p99_ - self.raw_med_), 0.0, 1.0)
-        ex = self.range_excess(Z)
-        guard = np.where(ex > 0, np.clip(0.5 + 0.1 * ex, 0.0, 1.0), 0.0)
-        return np.maximum(s, guard)
+        return np.clip(0.5 * self._severity(self._prep(X)) / self.unseen_, 0.0, 1.0)
 
     def range_excess(self, Z: np.ndarray) -> np.ndarray:
         """Her pencere için eğitim aralığının en çok aşıldığı miktar (ölçek birimi)."""

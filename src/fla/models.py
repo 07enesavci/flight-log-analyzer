@@ -35,6 +35,16 @@ TABLE_FIELDS: tuple[str, ...] = (
     "tecs",
 )
 
+# Raporlarda gösterilen adlar
+AUTOPILOT_LABELS = {"ardupilot": "ArduPilot", "px4": "PX4"}
+VEHICLE_LABELS = {
+    "copter": "multikopter",
+    "plane": "sabit kanat",
+    "rover": "kara aracı",
+    "sub": "su altı aracı",
+    "blimp": "zeplin",
+}
+
 
 class Severity(StrEnum):
     """Bulgu önem seviyesi."""
@@ -62,7 +72,7 @@ class FlightLog:
 
     source_path: str
     autopilot: str  # "ardupilot" | "px4" | "unknown"
-    vehicle_type: str  # "copter" | "plane" | "rover" | "unknown"
+    vehicle_type: str  # "copter" | "plane" | "rover" | "sub" | "blimp" | "unknown"
     firmware_version: str | None = None
     start_time_utc: pd.Timestamp | None = None
     duration_s: float = 0.0
@@ -97,6 +107,12 @@ class FlightLog:
     meta: dict[str, Any] = field(default_factory=dict)  # okuyucu bilgisi (motor, bozuk bayt...)
 
     # ------------------------------------------------------------------ yardımcılar
+    @property
+    def vehicle_label(self) -> str:
+        """Raporlarda gösterilen ad, ör. "ArduPilot multikopter"."""
+        ap = AUTOPILOT_LABELS.get(self.autopilot, self.autopilot)
+        return f"{ap} {VEHICLE_LABELS.get(self.vehicle_type, 'araç')}"
+
     def table(self, name: str) -> pd.DataFrame | None:
         value = getattr(self, name, None)
         if isinstance(value, pd.DataFrame) and not value.empty:
@@ -111,6 +127,14 @@ class FlightLog:
 
     def events_of(self, *types: str) -> list[dict[str, Any]]:
         return [e for e in self.events if e.get("type") in types]
+
+    @property
+    def system_id(self) -> int | None:
+        """Aracın MAVLink sistem kimliği (ArduPilot ≥ 4.7: MAV_SYSID, öncesi: SYSID_THISMAV, PX4: MAV_SYS_ID)."""
+        for name in ("MAV_SYSID", "SYSID_THISMAV", "MAV_SYS_ID"):
+            if name in self.params:
+                return int(self.params[name])
+        return None
 
     def armed_intervals(self) -> list[tuple[float, float]]:
         """Arm'lı zaman aralıkları. Olay yoksa tüm log arm'lı kabul edilir."""
@@ -143,11 +167,20 @@ class Finding:
     title: str  # "Z ekseninde yüksek titreşim"
     description: str  # ne bulundu, sayısal değerlerle
     recommendation: str  # ne yapmalı
-    t_start: float | None = None
-    t_end: float | None = None
+    t_start: float | None = None  # olayın başladığı an
+    t_end: float | None = None  # None: tek bir an
     metrics: dict[str, Any] = field(default_factory=dict)
     plot_hint: list[str] = field(default_factory=list)
     category: str = "health"  # "health" | "security" | "anomaly" | "summary"
+    context_s: float = 0.0  # olaydan önce de incelenmesi gereken süre (sn)
+
+    @property
+    def span(self) -> tuple[float, float] | None:
+        """Grafik ve haritada vurgulanan aralık: olayın kendisi ve öncesindeki ``context_s`` saniye."""
+        if self.t_start is None:
+            return None
+        end = self.t_start + 2.0 if self.t_end is None else max(self.t_end, self.t_start + 0.5)
+        return max(0.0, self.t_start - self.context_s), end
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)

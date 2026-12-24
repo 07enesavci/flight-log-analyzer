@@ -1,7 +1,7 @@
 # Titreşim
 
 ## Titreşim seviyeleri ve eşikler (VIB_HIGH_X VIB_HIGH_Y VIB_HIGH_Z)
-ArduPilot VIBE mesajı her eksende ivmeölçerin yüksek frekanslı bileşeninin standart sapmasını m/s² cinsinden kaydeder. Genel kabul: 30 m/s² altı iyi, 30-60 arası sınırda, 60 üstü tehlikeli. Yüksek titreşim EKF'in ivmeölçer verisine güvenini azaltır; irtifa ve konum tutma bozulur, aşırı durumda araç tırmanarak kontrolden çıkabilir (Z ekseni özellikle önemlidir). PX4'te titreşim, ham ivmeölçerin 5 Hz üstü bileşeninin RMS değeri olarak yaklaşık hesaplanır; PX4 'accel_vibration_metric' değeri için kabaca 2-3 sınırdır.
+ArduPilot VIBE mesajı her eksende ivmeölçerin yüksek frekanslı bileşeninin standart sapmasını m/s² cinsinden kaydeder. Genel kabul: 30 m/s² altı iyi, 30-60 arası sınırda, 60 üstü tehlikeli. Yüksek titreşim EKF'in ivmeölçer verisine güvenini azaltır; irtifa ve konum tutma bozulur, aşırı durumda araç tırmanarak kontrolden çıkabilir (Z ekseni özellikle önemlidir). PX4'te titreşim, ham ivmeölçerin 5 Hz üstü bileşeninin RMS değeri olarak yaklaşık hesaplanır; bu değer için uyarı sınırı 10, kritik sınır 20 m/s²'dir. Flight Review'daki 'accel_vibration_metric' ayrı bir ölçüdür (PX4 1.13 ve sonrası): 4,9 m/s² altı iyi, 9,8 m/s² üstü kötüdür.
 
 ## Clipping (VIB_CLIPPING)
 Clip sayacı, ivmeölçerin ölçüm sınırına (genellikle ±16 g) ulaştığı örnek sayısıdır. Uçuş boyunca artmamalıdır. Artıyorsa ivme verisi kesilmiş (doygun) demektir ve konum/irtifa kestirimi güvenilmezdir. Çözüm: titreşim kaynağını gidermek (pervane balansı, motor yatakları), kartı sönümleyici montaja almak.

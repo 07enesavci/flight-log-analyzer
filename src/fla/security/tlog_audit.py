@@ -20,6 +20,7 @@ from typing import Any
 
 from fla.analyzers.util import fmt_time
 from fla.models import Finding, Severity
+from fla.security.link_security import SIGNING_ARDUPILOT, SIGNING_PX4
 
 MAV_TYPE_GCS = 6
 MAV_TYPE_NAMES = {
@@ -96,65 +97,57 @@ def _cmd_label(msg: Any) -> str:
 
 def audit_tlog(path: str | Path, cfg: dict[str, Any] | None = None) -> TlogAudit:
     """``.tlog`` dosyasını okuyup MAVLink bağlantı güvenliği bulgularını üretir."""
-    from pymavlink import mavutil
+    from fla.parsers.tlog import read_tlog
 
     c = (cfg or {}).get("security", {}) or {}
     a = TlogAudit(path=str(path))
-    conn = mavutil.mavlink_connection(str(path), dialect="ardupilotmega", robust_parsing=True)
     t0: float | None = None
     t_last = 0.0
     src: dict[str, dict[str, Any]] = defaultdict(
         lambda: {"packets": 0, "signed": 0, "mavlink1": 0, "types": Counter()}
     )
-    try:
-        while True:
-            msg = conn.recv_match()
-            if msg is None:
-                break
-            if msg.get_type() == "BAD_DATA":
+    for msg in read_tlog(path):
+        ts = float(getattr(msg, "_timestamp", 0.0) or 0.0)
+        if t0 is None:
+            t0 = ts
+        t = ts - t0
+        t_last = max(t_last, t)
+        buf = msg.get_msgbuf()
+        sys_id, comp_id = msg.get_srcSystem(), msg.get_srcComponent()
+        key = f"{sys_id}/{comp_id}"
+        s = src[key]
+        s["packets"] += 1
+        signed = bool(buf and buf[0] == 0xFD and len(buf) > 2 and buf[2] & 0x01)
+        s["signed"] += signed
+        s["mavlink1"] += not (buf and buf[0] == 0xFD)
+        mt = msg.get_type()
+        s["types"][mt] += 1
+        if mt == "HEARTBEAT":
+            typ = int(getattr(msg, "type", 0))
+            if typ == MAV_TYPE_GCS:
+                a.gcs.add(sys_id)
+            elif comp_id == 1 and typ not in (26, 27):
+                a.vehicles[sys_id] = MAV_TYPE_NAMES.get(typ, f"tip {typ}")
+        if mt in COMMAND_MSGS:
+            if mt in ("COMMAND_LONG", "COMMAND_INT") and int(getattr(msg, "command", -1)) in _QUERY_CMDS:
                 continue
-            ts = float(getattr(msg, "_timestamp", 0.0) or 0.0)
-            if t0 is None:
-                t0 = ts
-            t = ts - t0
-            t_last = max(t_last, t)
-            buf = msg.get_msgbuf()
-            sys_id, comp_id = msg.get_srcSystem(), msg.get_srcComponent()
-            key = f"{sys_id}/{comp_id}"
-            s = src[key]
-            a.packets += 1
-            s["packets"] += 1
-            if buf and buf[0] == 0xFD:
-                a.mavlink2 += 1
-                if len(buf) > 2 and buf[2] & 0x01:
-                    a.signed += 1
-                    s["signed"] += 1
-            else:
-                a.mavlink1 += 1
-                s["mavlink1"] += 1
-            mt = msg.get_type()
-            s["types"][mt] += 1
-            if mt == "HEARTBEAT":
-                typ = int(getattr(msg, "type", 0))
-                if typ == MAV_TYPE_GCS:
-                    a.gcs.add(sys_id)
-                elif comp_id == 1 and typ not in (26, 27):
-                    a.vehicles[sys_id] = MAV_TYPE_NAMES.get(typ, f"tip {typ}")
-            if mt in COMMAND_MSGS:
-                if mt in ("COMMAND_LONG", "COMMAND_INT") and int(getattr(msg, "command", -1)) in _QUERY_CMDS:
-                    continue
-                a.commands.append(
-                    {
-                        "t": round(t, 2),
-                        "source": key,
-                        "target": int(getattr(msg, "target_system", -1)),
-                        "what": _cmd_label(msg),
-                        "signed": bool(buf and buf[0] == 0xFD and len(buf) > 2 and buf[2] & 0x01),
-                    }
-                )
-    finally:
-        conn.close()
-    a.duration_s = t_last
+            a.commands.append(
+                {
+                    "t": round(t, 2),
+                    "source": key,
+                    "target": int(getattr(msg, "target_system", -1)),
+                    "what": _cmd_label(msg),
+                    "signed": signed,
+                }
+            )
+    # Tanınmayan mesaj numarasında sağlama toplamı denetlenemez: hiç doğrulanmış mesajı olmayan kaynak
+    # bozuk baytlardan türemiştir (telemetri kaydı olmayan dosyada bunların hepsi böyledir).
+    src = {k: v for k, v in src.items() if any(not n.startswith("UNKNOWN") for n in v["types"])}
+    a.packets = sum(v["packets"] for v in src.values())
+    a.signed = sum(v["signed"] for v in src.values())
+    a.mavlink1 = sum(v["mavlink1"] for v in src.values())
+    a.mavlink2 = a.packets - a.mavlink1
+    a.duration_s = t_last if a.packets else 0.0
     a.sources = {
         k: {**v, "types": dict(v["types"].most_common(8))}
         for k, v in sorted(src.items(), key=lambda kv: -kv[1]["packets"])
@@ -198,8 +191,8 @@ def _findings(a: TlogAudit, c: dict[str, Any]) -> list[Finding]:
                 "MAVLink imzalama kullanılmıyor",
                 f"{a.mavlink2} MAVLink2 paketinin hiçbiri imzalı değil. Telsiz frekansına erişen biri araca "
                 "komut, mod değişikliği veya görev gönderebilir; araç bunu meşru GCS'den ayıramaz.",
-                "MAVLink2 imzalamayı açın (ArduPilot: Mission Planner → Ctrl+F / 'Signing' ile anahtar kurulumu; "
-                "PX4: MAV_SIGN_CFG). Telemetri telsizinde de şifreleme (ör. RFD900 AES, SiK 'encryption') açın.",
+                f"MAVLink2 imzalamayı açın (ArduPilot: {SIGNING_ARDUPILOT}; PX4: {SIGNING_PX4}). Telemetri "
+                "telsizinde de şifreleme (ör. RFD900 AES, SiK 'encryption') açın.",
                 metrics={"mavlink2_packets": a.mavlink2},
             )
         )
@@ -208,7 +201,7 @@ def _findings(a: TlogAudit, c: dict[str, Any]) -> list[Finding]:
         frac_unsigned = 1 - a.signed_fraction
         sev = Severity.CRITICAL if unsigned_cmds else Severity.WARNING
         desc = (
-            f"Paketlerin %{a.signed_fraction * 100:.0f}'i imzalı, %{frac_unsigned * 100:.0f}'i imzasız. İmzalama açık "
+            f"Paketlerin %{a.signed_fraction * 100:.0f} kadarı imzalı, %{frac_unsigned * 100:.0f} kadarı imzasız. İmzalama açık "
             "ama zorunlu değilse imzasız paketler de kabul edilir; saldırgan imzasız komutla araca erişebilir."
         )
         if unsigned_cmds:
@@ -234,8 +227,8 @@ def _findings(a: TlogAudit, c: dict[str, Any]) -> list[Finding]:
                     "SEC_TLOG_MAVLINK1",
                     Severity.INFO,
                     "MAVLink1 paketleri var",
-                    f"Paketlerin %{frac * 100:.0f}'i MAVLink1. MAVLink1 paketleri imzalanamaz; imzalama açık olsa "
-                    "bile bu kanallar korumasız kalır.",
+                    f"Paketlerin %{frac * 100:.0f} kadarı MAVLink1. MAVLink1 paketleri imzalanamaz; ArduPilot'ta "
+                    "imzalama açık olsa bile MAVLink1 portları korumasız kalır.",
                     "Telemetri portlarını MAVLink2'ye alın (ArduPilot: SERIALn_PROTOCOL=2; PX4: MAV_PROTO_VER=2).",
                     metrics={"mavlink1_fraction": frac},
                 )

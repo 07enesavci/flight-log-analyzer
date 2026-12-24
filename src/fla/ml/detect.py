@@ -10,9 +10,9 @@ from typing import Any
 
 import numpy as np
 
-from fla.analyzers.util import fmt_time, merge_intervals
+from fla.analyzers.util import merge_intervals
 from fla.ml.base import AnomalyModel
-from fla.ml.features import FEATURE_VERSION, feature_names, window_features
+from fla.ml.features import FEATURE_VERSION, feature_names, stack_flights, window_features
 from fla.models import Finding, FlightLog, Severity
 
 log = logging.getLogger(__name__)
@@ -64,6 +64,7 @@ def default_model_path(model_type: str = "iforest") -> Path:
 @dataclass
 class PackagedData:
     X: np.ndarray
+    flights: np.ndarray  # her pencerenin uçuş numarası
     names: list[str]
     note: str
     digest: str
@@ -93,7 +94,9 @@ def packaged_training_data() -> PackagedData | None:
             if names != feature_names():
                 log.warning("Paket eğitim verisinin öznitelikleri güncel değil, kullanılmıyor: %s", p)
                 return None
-            return PackagedData(np.asarray(z["X"], dtype=float), names, str(z["note"]), str(z["digest"]))
+            return PackagedData(
+                np.asarray(z["X"], dtype=float), z["flights"], names, str(z["note"]), str(z["digest"])
+            )
     except Exception as exc:
         log.warning("Paket eğitim verisi okunamadı (%s): %s", p, exc)
         return None
@@ -106,8 +109,8 @@ def train(
     feats = [w for w in feats if not w.empty]
     if not feats:
         raise ValueError("Eğitim uçuşlarında havada geçen süre bulunamadı.")
-    X = np.vstack([w.X for w in feats])
-    return make_model(model_type).fit(X, feats[0].names)
+    X, numbers = stack_flights(feats)
+    return make_model(model_type).fit(X, feats[0].names, numbers)
 
 
 def synthetic_normal_flights(n: int = 16, seed0: int = 1000) -> list[FlightLog]:
@@ -128,6 +131,26 @@ def synthetic_normal_flights(n: int = 16, seed0: int = 1000) -> list[FlightLog]:
             write_bin(simulate(cfg), str(p))
             flights.append(load_log(str(p), use_cache=False))
     return flights
+
+
+def _report_own_old_model(model_type: str) -> None:
+    """Kullanıcının kendi loglarıyla eğittiği model eski öznitelik sürümünden kaldıysa yeniden eğitmesini söyler."""
+    import joblib
+
+    for p in sorted(model_dir().glob(f"{model_type}_v*.joblib")):
+        if p == default_model_path(model_type):
+            continue
+        try:
+            m = joblib.load(p)
+        except Exception as exc:  # okunamayan eski dosya zaten kullanılmıyor
+            log.debug("Eski model okunamadı (%s): %s", p, exc)
+            continue
+        if getattr(m, "synth_version", None) is None and getattr(m, "packaged_digest", None) is None:
+            log.warning(
+                "Kendi uçuşlarınızla eğitilmiş %s modeli eski sürümden kaldığı için kullanılmıyor (%s); "
+                "hazır model kullanılacak. Yeniden eğitmek için: fla ml train <loglar> --model %s",
+                model_type, p, model_type,
+            )  # fmt: skip
 
 
 def get_model(model_type: str = "iforest", path: str | Path | None = None) -> AnomalyModel:
@@ -159,10 +182,11 @@ def get_model(model_type: str = "iforest", path: str | Path | None = None) -> An
                     None  # sentetik ya da eski paket verisiyle eğitilmiş: güncel paket verisiyle yeniden eğit
                 )
     if model is None and not path:
+        _report_own_old_model(model_type)
         pk = packaged_training_data()
         if pk is not None:
             log.info("Varsayılan %s modeli paketteki normal uçuş verisiyle eğitiliyor", model_type)
-            model = make_model(model_type).fit(pk.X, pk.names)
+            model = make_model(model_type).fit(pk.X, pk.names, pk.flights)
             model.training_note = pk.note
             model.packaged_digest = pk.digest
             try:
@@ -188,12 +212,21 @@ def train_from_logs(
 ) -> tuple[Path, dict[str, Any]]:
     from fla.parsers import load_log
 
-    flights = [load_log(p) for p in paths]
+    make_model(model_type)  # yanlış ad veya eksik PyTorch, loglar okunmadan önce anlaşılsın
+    flights, skipped = [], {}
+    for p in paths:
+        try:
+            flights.append(load_log(p))
+        except (OSError, ValueError) as exc:  # bozuk veya boş tek log eğitimi durdurmasın
+            skipped[p] = str(exc)
+    if not flights:
+        raise ValueError("Okunabilen log yok. " + " ".join(skipped.values()))
     model = train(flights, model_type)
     target = Path(out) if out else default_model_path(model_type)
     model.save(target)
     _MODEL_CACHE.pop(str(target), None)
-    return target, {"n_windows": model.n_train_, "n_features": len(model.names), "n_flights": len(flights)}
+    info = {"n_windows": model.n_train_, "n_features": len(model.names), "n_flights": len(flights)}
+    return target, {**info, "skipped": skipped}
 
 
 def detect_anomalies(
@@ -241,12 +274,10 @@ def detect_anomalies(
                 analyzer="ml",
                 code="ML_ANOMALY",
                 severity=sev,
-                title=f"ML: olağan dışı davranış ({fmt_time(a)}–{fmt_time(b)})",
+                title="ML: olağan dışı davranış",
                 description=(
-                    f"{model.kind} modeli {b - a:.0f} sn boyunca normal uçuşlardan sapma buldu (en yüksek skor "
-                    f"{peak:.2f}, eşik {thr:.2f}). Normalden en çok sapan sinyaller: {chans}. ML bulguları "
-                    f"kurallarla açıklanamayan durumları işaret eder; sağlık skoruna dahil edilmez. Modelin "
-                    f"eğitim verisi: {note}."
+                    f"Uçuş {b - a:.0f} sn boyunca normal uçuşlardan saptı (en yüksek skor {peak:.2f}, eşik "
+                    f"{thr:.2f}). En çok sapan sinyaller: {chans}."
                 ),
                 recommendation=(
                     "Bu zaman aralığını grafiklerde inceleyin. Kural tabanlı bir bulgu aynı aralıkta değilse, "

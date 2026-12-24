@@ -86,7 +86,7 @@ class EKFAnalyzer(BaseAnalyzer):
                         "EKF_RATIO_ELEVATED",
                         Severity.INFO if rejected else Severity.WARNING,
                         f"EKF {tr} test oranı uzun süre yüksek",
-                        f"{sensor} test oranı uçuşun %{frac * 100:.0f}'inde {elev} üstünde (medyan "
+                        f"{sensor} test oranı uçuşun %{frac * 100:.0f} kadarında {elev} üstünde (medyan "
                         f"{s.median():.2f}). Sensörde sistematik bir sorun eğilimi.",
                         REC[key],
                         metrics={f"elevated_frac_{col}": frac},

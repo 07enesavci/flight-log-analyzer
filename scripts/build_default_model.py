@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     import numpy as np
 
     from fla.ml.detect import synthetic_normal_flights
-    from fla.ml.features import FEATURE_VERSION, window_features
+    from fla.ml.features import FEATURE_VERSION, stack_flights, window_features
     from fla.parsers import load_log
 
     files = sorted(
@@ -47,14 +47,16 @@ def main(argv: list[str] | None = None) -> int:
     real = [load_log(p) for p in files]
     synth = synthetic_normal_flights(a.synthetic) if a.synthetic else []
     feats = [w for w in (window_features(f) for f in real + synth) if not w.empty]
-    X = np.vstack([w.X for w in feats]).astype(np.float32)
+    X, flights = stack_flights(feats)
+    X = X.astype(np.float32)
     note = (
         f"{len(real)} gerçek PX4 uçuşu (PX4 Flight Review, 'good/great' puanlı) + {len(synth)} sentetik uçuş"
     )
     digest = hashlib.sha1(X.tobytes()).hexdigest()[:16]
     a.out.mkdir(parents=True, exist_ok=True)
     p = a.out / f"normal_windows_v{FEATURE_VERSION}.npz"
-    np.savez_compressed(p, X=X, names=np.array(feats[0].names), note=np.array(note), digest=np.array(digest))
+    np.savez_compressed(p, X=X, flights=flights.astype(np.uint16), names=np.array(feats[0].names),
+                        note=np.array(note), digest=np.array(digest))  # fmt: skip
     print(f"{p}  ({p.stat().st_size / 1024:.0f} KB, {len(X)} pencere × {X.shape[1]} öznitelik) — {note}")
     return 0
 

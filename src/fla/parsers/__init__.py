@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from pathlib import Path
 
 from fla.models import FlightLog
+from fla.parsers.unknown import drop_infinite
+
+log = logging.getLogger(__name__)
 
 ULOG_MAGIC = b"ULog\x01\x12\x35"
 
 
 class UnsupportedFormatError(ValueError):
     """Desteklenmeyen veya tanınmayan log formatı."""
+
+
+class DamagedLogError(ValueError):
+    """Ayrıştırıcının öngörmediği biçimde bozuk log."""
 
 
 def detect_format(path: str | Path) -> str:
@@ -52,14 +60,23 @@ def load_log(path: str | Path, use_cache: bool = True, keep_raw: bool = False) -
         if cached is not None:
             return cached
     t0 = time.perf_counter()
-    if fmt in ("ardupilot", "ardupilot_text"):
-        from fla.parsers.ardupilot import parse_ardupilot
+    try:
+        if fmt in ("ardupilot", "ardupilot_text"):
+            from fla.parsers.ardupilot import parse_ardupilot
 
-        flight = parse_ardupilot(path, keep_raw=keep_raw)
-    else:
-        from fla.parsers.px4 import parse_px4
+            flight = parse_ardupilot(path, keep_raw=keep_raw)
+        else:
+            from fla.parsers.px4 import parse_px4
 
-        flight = parse_px4(path, keep_raw=keep_raw)
+            flight = parse_px4(path, keep_raw=keep_raw)
+        drop_infinite(flight)
+    except (OSError, ValueError, ImportError, MemoryError):
+        raise
+    except Exception as exc:  # her arayüz (CLI, API, web) bunu okunamayan dosya olarak açıklayabilsin
+        log.debug("%s ayrıştırılamadı", path, exc_info=True)
+        raise DamagedLogError(
+            f"{Path(path).name}: dosya bozuk veya beklenmeyen yapıda ({type(exc).__name__}: {exc})"
+        ) from exc
     flight.meta["parse_s"] = round(time.perf_counter() - t0, 3)
     flight.meta["format"] = fmt
     if use_cache and not keep_raw:
@@ -67,4 +84,4 @@ def load_log(path: str | Path, use_cache: bool = True, keep_raw: bool = False) -
     return flight
 
 
-__all__ = ["UnsupportedFormatError", "detect_format", "load_log"]
+__all__ = ["DamagedLogError", "UnsupportedFormatError", "detect_format", "load_log"]

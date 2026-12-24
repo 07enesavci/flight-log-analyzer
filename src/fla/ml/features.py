@@ -19,10 +19,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from fla.analyzers.battery import estimate_cells, voltage_is_noise
 from fla.analyzers.util import airborne_intervals, altitude_series, interp_to, throttle_series, wrap180
 from fla.models import FlightLog
 
-FEATURE_VERSION = 2  # 2: titreşim otopilot eşiğine göre birimsiz
+# 2: titreşim otopilot eşiğine göre birimsiz
+# 3: hedef eğim araç yönünde, PX4 motorları kontrol çıkışından, GPS hızı yatay bileşenlerden, gürültülü voltaj kanal dışı
+FEATURE_VERSION = 3
 GRID_HZ = 10.0
 
 # kanal adı → Türkçe açıklama (bulgu metinlerinde "en çok sapan" kanalları anlatmak için)
@@ -51,6 +54,12 @@ CHANNELS: dict[str, str] = {
     "climb_rate": "dikey hız",
 }
 STATS = ("mean", "std", "absmax")
+
+
+def stack_flights(feats: list[WindowFeatures]) -> tuple[np.ndarray, np.ndarray]:
+    """Uçuşların pencerelerini alt alta koyar: (öznitelikler, her pencerenin uçuş numarası)."""
+    X = np.vstack([w.X for w in feats])
+    return X, np.repeat(np.arange(len(feats)), [len(w.X) for w in feats])
 
 
 def feature_names() -> list[str]:
@@ -134,11 +143,8 @@ def channel_grid(flight: FlightLog, cfg: dict[str, Any] | None = None) -> pd.Dat
 
     b = flight.battery
     volt = _col(b, "voltage")
-    if volt is not None:
-        cells = float(flight.params.get("BATT_CELLS", 0) or flight.params.get("BAT1_N_CELLS", 0) or 0)
-        if cells <= 0:
-            cells = max(1.0, round(float(volt.quantile(0.95)) / 4.15))
-        vs = (volt / cells).rolling(5, center=True, min_periods=1).mean()
+    if volt is not None and not voltage_is_noise(volt, cfg or {}):
+        vs = (volt / (estimate_cells(flight, cfg or {}) or 1)).rolling(5, center=True, min_periods=1).mean()
         tt = vs.index.to_numpy(dtype=float)
         rate = np.gradient(vs.to_numpy(), tt) if len(tt) > 2 else np.zeros(len(tt))
         put("cell_v_rate", pd.Series(rate, index=vs.index).clip(-1, 1))

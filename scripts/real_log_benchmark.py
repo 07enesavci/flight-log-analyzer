@@ -9,8 +9,10 @@ Klasördeki dosyalar ``<grup>_<herhangi>.ulg|.bin`` adıyla verilmelidir (``fetc
   ayrımının ROC AUC değeri.
 * **ML** — normal uçuşlar k katlı çapraz doğrulamayla bölünür: model eğitim katlarındaki normal uçuşlarla
   eğitilir, dışarıda bırakılan normal uçuşlar ve tüm problemli uçuşlar puanlanır. Uçuş puanı, havada geçen
-  pencerelerin anomali skorlarının 95. yüzdeliğidir. Karşılaştırma için sentetik verilerle eğitilmiş
-  varsayılan model de aynı uçuşlarda puanlanır.
+  pencerelerin anomali skorlarının 95. yüzdeliğidir. Pakette gelen hazır model de aynı uçuşlarda puanlanır;
+  bu sonuç yalnızca hazır modelin eğitiminde kullanılmayan loglarda (``--set dogrulama``) anlamlıdır.
+
+AUC değerlerinin yanındaki aralık, uçuşların yeniden örneklenmesiyle (bootstrap) bulunan %95 güven aralığıdır.
 
 ``--save-model`` verilirse tüm normal uçuşlarla eğitilen model kaydedilir; analizde kullanmak için::
 
@@ -36,6 +38,24 @@ def _auc(neg: list[float], pos: list[float]) -> float | None:
     a, b = np.asarray(neg, float), np.asarray(pos, float)
     gt = (b[:, None] > a[None, :]).sum() + 0.5 * (b[:, None] == a[None, :]).sum()
     return float(gt / (len(a) * len(b)))
+
+
+def auc_ci(
+    neg: list[float], pos: list[float], n: int = 2000
+) -> tuple[float | None, float | None, float | None]:
+    """AUC ve %95 güven aralığı (uçuşlar yeniden örneklenerek)."""
+    auc = _auc(neg, pos)
+    if auc is None:
+        return None, None, None
+    rng = np.random.default_rng(0)
+    a, b = np.asarray(neg, float), np.asarray(pos, float)
+    draws = [_auc(list(rng.choice(a, len(a))), list(rng.choice(b, len(b)))) for _ in range(n)]
+    low, high = np.percentile(np.asarray(draws, dtype=float), [2.5, 97.5])
+    return auc, float(low), float(high)
+
+
+def _show(ci: tuple[float | None, float | None, float | None]) -> str:
+    return "-" if ci[0] is None else f"{ci[0]:.2f} ({ci[1]:.2f}–{ci[2]:.2f})"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -89,16 +109,18 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{len(normal)} normal, {len(bad)} problemli uçuş (havada ≥20 sn)\n")
     print("Kural motoru (sağlık skoru)")
     ns = rule.get("normal", [])
+    rule_auc = auc_ci([-s for s in ns], [-s for g, v in rule.items() if g != "normal" for s in v])
     out["rules"] = {
         "normal_false_alarm_rate": float(np.mean(np.asarray(ns) < 90)),
-        "auc": _auc([-s for s in ns], [-s for g, v in rule.items() if g != "normal" for s in v]),
+        "auc": rule_auc[0],
+        "auc_ci95": rule_auc[1:],
         "median_score": {g: float(np.median(v)) for g, v in rule.items()},
     }
     for g, v in sorted(rule.items()):
         print(
             f"  {g:10s} n={len(v):3d}  medyan skor {np.median(v):5.1f}  skor<90: %{np.mean(np.asarray(v) < 90) * 100:.0f}"
         )
-    print(f"  AUC (normal vs problemli) = {out['rules']['auc']:.2f}\n")
+    print(f"  AUC (normal vs problemli) = {_show(rule_auc)}\n")
 
     def flight_score(model: Any, wf: Any) -> float:
         return float(np.percentile(model.score(wf.X), 95))
@@ -114,31 +136,35 @@ def main(argv: list[str] | None = None) -> int:
             held += [flight_score(model, normal[i][3]) for i in test]
             fold_bad.append([flight_score(model, wf) for _, _, _, wf in bad])
         bad_mean = np.asarray(fold_bad).mean(axis=0)  # her problemli uçuş: katların ortalaması
-        auc = _auc(held, list(bad_mean))
-        synth_model = get_model(mt)
-        s_norm = [flight_score(synth_model, f[3]) for f in normal]
-        s_bad = [flight_score(synth_model, f[3]) for f in bad]
-        auc_s = _auc(s_norm, s_bad)
+        auc = auc_ci(held, list(bad_mean))
+        packaged = get_model(mt)
+        p_norm = [flight_score(packaged, f[3]) for f in normal]
+        p_bad = [flight_score(packaged, f[3]) for f in bad]
+        auc_p = auc_ci(p_norm, p_bad)
         per_group = {}
         for g in sorted({f[0] for f in bad}):
             sel = [i for i, f in enumerate(bad) if f[0] == g]
             per_group[g] = _auc(held, [float(bad_mean[i]) for i in sel])
         thr = float(cfg.get("ml", {}).get("score_threshold", 0.6))
         out[mt] = {
-            "auc_real_trained": auc,
-            "auc_synthetic_default": auc_s,
+            "auc_real_trained": auc[0],
+            "auc_real_trained_ci95": auc[1:],
+            "auc_packaged": auc_p[0],
+            "auc_packaged_ci95": auc_p[1:],
             "auc_per_group": per_group,
             "normal_false_alarm_rate": float(np.mean(np.asarray(held) > thr)),
-            "synthetic_normal_false_alarm_rate": float(np.mean(np.asarray(s_norm) > thr)),
+            "packaged_normal_false_alarm_rate": float(np.mean(np.asarray(p_norm) > thr)),
+            "packaged_problem_alarm_rate": float(np.mean(np.asarray(p_bad) > thr)),
         }
         print(f"ML {mt}")
         print(
-            f"  gerçek normal uçuşlarla eğitilmiş ({a.folds} katlı ÇD): AUC {auc:.2f}  "
+            f"  bu normal uçuşlarla eğitilmiş ({a.folds} katlı ÇD): AUC {_show(auc)}  "
             f"normalde skor>{thr}: %{out[mt]['normal_false_alarm_rate'] * 100:.0f}"
         )
         print(
-            f"  sentetik varsayılan model:                AUC {auc_s:.2f}  "
-            f"normalde skor>{thr}: %{out[mt]['synthetic_normal_false_alarm_rate'] * 100:.0f}"
+            f"  paketteki hazır model:                  AUC {_show(auc_p)}  "
+            f"normalde skor>{thr}: %{out[mt]['packaged_normal_false_alarm_rate'] * 100:.0f}, "
+            f"problemlide: %{out[mt]['packaged_problem_alarm_rate'] * 100:.0f}"
         )
         print(
             "  grup bazında AUC: " + ", ".join(f"{g} {v:.2f}" for g, v in per_group.items() if v is not None)

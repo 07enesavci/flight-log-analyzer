@@ -153,11 +153,14 @@ def get_scenario(key: int | str) -> Scenario:
     return SCENARIOS_BY_NAME[key]
 
 
+def select_scenarios(names: list[str] | None = None) -> list[Scenario]:
+    """Adı veya numarası verilen senaryolar (``None``: tümü); bilinmeyen adda ``KeyError``."""
+    if not names:
+        return list(SCENARIOS)
+    wanted = {get_scenario(n).id for n in names}
+    return [s for s in SCENARIOS if s.id in wanted]
+
+
 def generate_all(directory: str | Path, seed: int = 0, names: list[str] | None = None) -> list[Path]:
     """Tüm (veya seçili) senaryoları ``directory`` altına .bin olarak yazar."""
-    out = []
-    for s in SCENARIOS:
-        if names and s.name not in names and str(s.id) not in names:
-            continue
-        out.append(s.write(directory, seed=seed))
-    return out
+    return [s.write(directory, seed=seed) for s in select_scenarios(names)]

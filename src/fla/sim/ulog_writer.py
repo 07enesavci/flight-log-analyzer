@@ -307,6 +307,13 @@ def write_ulg(sim: SimFlight, path: str, truncate_bytes: int | None = None) -> s
 
     # vehicle_status: arm durumu + nav_state (mod) + failsafe bayrağı
     modes = [e for e in sim.events if e["kind"] == "MODE"]
+    w.add_format("vehicle_command", [("uint64_t", "timestamp"), ("float", "param1"), ("float", "param2"),
+                                     ("uint32_t", "command"), ("uint8_t", "source_system"),
+                                     ("uint16_t", "source_component"), ("bool", "from_external")])  # fmt: skip
+    gcs = [e["t"] for e in modes if e["Rsn"] == 2]
+    if gcs:  # yer istasyonundan MAV_CMD_DO_SET_MODE
+        w.add_data("vehicle_command", {"timestamp": us(np.array(gcs)) - 50_000, "command": 176, "source_system": 255,
+                                       "source_component": 190, "from_external": True})  # fmt: skip
     nav = np.full(n10, PX4_NAV["STABILIZE"])
     for e in modes:
         nav[sim.t[i10] >= e["t"]] = PX4_NAV.get(e["mode"], 2)

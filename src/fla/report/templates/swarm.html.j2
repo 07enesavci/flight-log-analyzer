@@ -28,7 +28,7 @@
       {% for f in findings %}
       <div class="finding sev-{{ f.severity }}">
         <div class="head"><span class="badge b-{{ f.severity }}">{{ sev_tr[f.severity] }}</span><span class="title">{{ f.title }}</span><span class="code">{{ f.code }}</span>
-        {% if f.t_start is not none %}<span class="time">{{ fmt_time(f.t_start) }}</span>{% endif %}</div>
+        {% if f.t_start is not none %}<span class="time">{{ fmt_span(f.t_start, f.t_end) }}</span>{% endif %}</div>
         <div class="desc">{{ f.description }}</div>
         <div class="rec"><b>Ne yapmalı:</b> {{ f.recommendation }}</div>
       </div>
@@ -37,7 +37,7 @@
       {% endfor %}
     </div>
   </section>
-  <section id="filo" class="card">
+  <section id="filo" class="card scroll">
     <h2>Filo sağlık tablosu</h2>
     <table>
       <tr><th>İHA</th><th>Skor</th><th>Kritik</th><th>Uyarı</th><th>Formasyon hatası (RMS)</th><th>Senkron</th><th>Öne çıkan bulgular</th></tr>
@@ -55,7 +55,7 @@
   {% if alt_plot %}<section class="plot">{{ alt_plot | safe }}</section>{% endif %}
   {% if replay_plot %}<section id="tekrar" class="plot">{{ replay_plot | safe }}</section>{% endif %}
   {% if violations %}
-  <section class="card"><h2>Ayrılma ihlalleri</h2>
+  <section class="card scroll"><h2>Ayrılma ihlalleri</h2>
     <table><tr><th>Çift</th><th>Başlangıç</th><th>Bitiş</th><th>En yakın</th></tr>
     {% for v in violations[:100] %}<tr><td>{{ v.a }} – {{ v.b }}</td><td>{{ fmt_time(v.t_start) }}</td><td>{{ fmt_time(v.t_end) }}</td><td>{{ "%.1f"|format(v.dist) }} m</td></tr>{% endfor %}
     </table>

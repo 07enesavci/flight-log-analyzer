@@ -10,19 +10,20 @@ from pathlib import Path
 from typing import Any
 
 import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import numpy as np
+import pandas as pd
 from fpdf import FPDF
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 
 from fla import __version__
-from fla.analyzers.util import altitude_series, fmt_time
+from fla.analyzers.util import altitude_series, fmt_span, fmt_time, vibration_limits
 from fla.config import load_config
 from fla.models import AnalysisResult, Finding, Severity
-from fla.narrative import build_narrative
+from fla.narrative import build_narrative, ml_note, same_advice
+from fla.report.plots import EVENTS, bands, decimate, event_marks
 
 SEV_RGB = {"info": (47, 126, 216), "warning": (230, 167, 0), "critical": (214, 39, 40)}
+MAX_TIMELINE = 80  # zaman çizelgesinde en fazla satır
 
 
 def _font_paths() -> tuple[str, str]:
@@ -51,7 +52,7 @@ class _PDF(FPDF):
             return
         self.set_font("DejaVu", "", 8)
         self.set_text_color(120, 120, 120)
-        self.cell(0, 6, self.report_title, align="L")
+        self.cell(0, 6, _fit(self, self.report_title, self.epw), align="L")
         self.ln(8)
 
     def footer(self) -> None:
@@ -60,7 +61,19 @@ class _PDF(FPDF):
         self.set_text_color(120, 120, 120)
         self.cell(0, 6, f"flight-log-analyzer {__version__} · sayfa {self.page_no()}", align="C")
 
-    def h2(self, text: str) -> None:
+    def need(self, height: float) -> None:
+        """Sayfada bu kadar (mm) yer kalmadıysa yeni sayfaya geçer."""
+        if self.will_page_break(height) and height < self.eph:
+            self.add_page()
+
+    def height_of(self, text: str, width: float, line: float, size: float, style: str = "") -> float:
+        self.set_font("DejaVu", style, size)
+        height: Any = self.multi_cell(width, line, text, align="L", dry_run=True, output="HEIGHT")
+        return float(height)
+
+    def h2(self, text: str, keep: float = 25.0) -> None:
+        """Bölüm başlığı; ``keep`` mm'lik içerik başlıkla aynı sayfada kalır."""
+        self.need(10 + keep)
         self.ln(2)
         self.set_font("DejaVu", "B", 13)
         self.set_text_color(22, 50, 92)
@@ -69,100 +82,126 @@ class _PDF(FPDF):
 
     def para(self, text: str, size: float = 10, style: str = "") -> None:
         self.set_font("DejaVu", style, size)
-        self.multi_cell(0, 5, text, new_x="LMARGIN", new_y="NEXT")
+        self.multi_cell(0, 5, text, align="L", new_x="LMARGIN", new_y="NEXT")
 
 
-def _fig_png(fig: Any) -> io.BytesIO:
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=130, bbox_inches="tight")
-    plt.close(fig)
-    buf.seek(0)
-    return buf
+def _fit(pdf: FPDF, text: str, width: float) -> str:
+    """Metni ``width`` mm'ye sığdırır: sığmayan metnin ortası "…" olur, başı ve sonu (dosya uzantısı) görünür kalır."""
+    if pdf.get_string_width(text) <= width:
+        return text
+
+    def cut(keep: int) -> str:
+        tail = keep // 3
+        return text[: keep - tail] + "…" + text[len(text) - tail :]
+
+    lo, hi = 0, len(text)
+    while lo < hi:  # sığan en uzun kısaltma
+        mid = (lo + hi + 1) // 2
+        lo, hi = (mid, hi) if pdf.get_string_width(cut(mid)) <= width else (lo, mid - 1)
+    return cut(lo)
 
 
 def _shade(ax: Any, findings: list[Finding], prefixes: tuple[str, ...]) -> None:
-    for f in findings:
-        if f.t_start is None or not f.code.startswith(prefixes) or f.severity is Severity.INFO:
-            continue
-        t1 = f.t_end if f.t_end is not None else f.t_start + 1
-        ax.axvspan(f.t_start, t1, color=f.severity.color, alpha=0.15, lw=0)
+    shown = [
+        f for f in findings if f.severity is not Severity.INFO and f.code.startswith((*prefixes, "EVT_CRASH"))
+    ]
+    for (t0, t1), group in bands(shown).items():
+        ax.axvspan(t0, t1, color=group[0].severity.color, alpha=0.15, lw=0)
 
 
-def _charts(result: AnalysisResult, cfg: dict[str, Any]) -> list[tuple[str, io.BytesIO]]:
+def _charts(result: AnalysisResult, cfg: dict[str, Any]) -> list[io.BytesIO]:
     log = result.log
-    fs = result.findings
-    out: list[tuple[str, io.BytesIO]] = []
-    plt.rcParams.update({"font.size": 8, "font.family": "DejaVu Sans", "axes.grid": True, "grid.alpha": 0.3})
+    out: list[io.BytesIO] = []
 
-    def new(title: str) -> tuple[Any, Any]:
-        fig, ax = plt.subplots(figsize=(7.5, 2.4))
-        ax.set_title(title, loc="left", fontsize=9, fontweight="bold")
-        ax.set_xlabel("Zaman (s)")
-        return fig, ax
+    def new(title: str, *ylabels: str, shade: tuple[str, ...] = ()) -> tuple[Any, list[Any]]:
+        # pyplot genel durum tutar: çağıranın (Jupyter) arka ucunu ve ayarlarını değiştirir, web sunucusunun
+        # eş zamanlı isteklerinde şekilleri karıştırabilir. Bu yüzden şekil doğrudan oluşturulur.
+        height = 2.3 if len(ylabels) == 1 else 3.1
+        fig = Figure(figsize=(7.5, height))
+        FigureCanvasAgg(fig)
+        axes = list(fig.subplots(len(ylabels), 1, sharex=True, squeeze=False)[:, 0])
+        # sabit kenar boşluğu: alt alta gelen grafiklerin zaman eksenleri hizalı durur
+        fig.subplots_adjust(left=0.09, right=0.985, top=1 - 0.27 / height, bottom=0.42 / height, hspace=0.12)
+        axes[0].set_title(title, loc="left", fontsize=9, fontweight="bold")
+        axes[-1].set_xlabel("Zaman (s)", fontsize=8)
+        for ax, ylabel in zip(axes, ylabels, strict=True):
+            ax.set_ylabel(ylabel, fontsize=8)
+            ax.tick_params(labelsize=8)
+            ax.grid(True, alpha=0.3)
+            _shade(ax, result.findings, shade)
+        if log.duration_s > 0:
+            axes[0].set_xlim(0, log.duration_s)
+        return fig, axes
+
+    def line(ax: Any, s: pd.Series, **kw: Any) -> None:
+        s = decimate(s.dropna())
+        ax.plot(s.index, s.to_numpy(), **{"lw": 0.9, **kw})
+
+    def done(fig: Any, legend: Any = None) -> None:
+        if legend is not None:  # göstergeyi çizgilerin üstüne değil, başlık satırının sağına koy
+            legend.legend(loc="lower right", bbox_to_anchor=(1.0, 0.97), ncol=8, fontsize=7, frameon=False)
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=130)
+        buf.seek(0)
+        out.append(buf)
 
     alt = altitude_series(log)
-    if alt is not None:
-        fig, ax = new("Uçuş profili")
-        ax.plot(alt.index, alt.values, lw=1.2, label="İrtifa (m)")
+    if alt is not None and alt.notna().any():
+        fig, (ax,) = new("Uçuş profili", "İrtifa (m)", shade=("EVT_", "SENSOR_BARO"))
+        line(ax, alt, lw=1.2, zorder=4)  # olay yazılarının zemininin önünde
+        lo, hi = ax.get_ylim()
+        ax.set_ylim(lo, hi + 0.45 * (hi - lo))  # olay etiketleri çizginin üstünde kalsın
         for e in log.events:
-            if e.get("type") in ("failsafe", "crash"):
-                ax.axvline(e["t"], color="#d62728", lw=1)
-            elif e.get("type") == "mode":
-                ax.axvline(e["t"], color="#888", lw=0.6, ls="--")
-                ax.text(e["t"], ax.get_ylim()[1], str(e.get("mode")), fontsize=6, rotation=30, va="bottom")
-        _shade(ax, fs, ("EVT_",))
-        ax.set_ylabel("m")
-        out.append(("overview", _fig_png(fig)))
+            if e.get("type") in EVENTS:
+                ax.axvline(
+                    e["t"], color=EVENTS[e["type"]][1], lw=0.7, ls="--" if e["type"] == "mode" else "-"
+                )
+        for m in event_marks(log, min_gap_s=0.03 * (log.duration_s or 1.0)):
+            # çizginin sağında; altından geçen komşu olay çizgileri yazıyı bozmasın diye zemini açık
+            ax.annotate(m.label, (m.t, 0.97), xycoords=ax.get_xaxis_transform(), xytext=(2, 0),
+                        textcoords="offset points", fontsize=6, rotation=90, ha="left", va="top", color=m.color,
+                        bbox={"facecolor": "white", "alpha": 0.75, "edgecolor": "none", "pad": 0.4})  # fmt: skip
+        done(fig)
     if log.vibration is not None:
-        fig, ax = new("Titreşim")
-        for ax_name, col in (("X", "vibe_x"), ("Y", "vibe_y"), ("Z", "vibe_z")):
+        fig, (ax,) = new("Titreşim", "m/s²", shade=("VIB_", "SENSOR_ACCEL"))
+        for name, col in (("X", "vibe_x"), ("Y", "vibe_y"), ("Z", "vibe_z")):
             if col in log.vibration:
-                ax.plot(log.vibration.index, log.vibration[col], lw=0.8, label=ax_name)
-        c = cfg.get("vibration", {})
-        ax.axhline(float(c.get("warn", 30)), color="#e6a700", ls=":", lw=1)
-        ax.axhline(float(c.get("critical", 60)), color="#d62728", ls=":", lw=1)
-        _shade(ax, fs, ("VIB_",))
-        ax.set_ylabel("m/s²")
-        ax.legend(loc="upper right", fontsize=7)
-        out.append(("vibration", _fig_png(fig)))
-    if log.battery is not None and "voltage" in log.battery:
-        fig, ax = new("Batarya")
-        ax.plot(log.battery.index, log.battery["voltage"], lw=1, label="Voltaj (V)")
-        ax.set_ylabel("V")
-        if "current" in log.battery and log.battery["current"].abs().max() > 0.05:
-            ax2 = ax.twinx()
-            ax2.plot(log.battery.index, log.battery["current"], lw=0.7, color="#ff7f0e", label="Akım (A)")
-            ax2.set_ylabel("A")
-            ax2.grid(False)
-        _shade(ax, fs, ("BAT_",))
-        out.append(("battery", _fig_png(fig)))
+                line(ax, log.vibration[col], label=name)
+        warn, crit = vibration_limits(log.autopilot, cfg)
+        ax.axhline(warn, color="#e6a700", ls=":", lw=1, label="uyarı")
+        ax.axhline(crit, color="#d62728", ls=":", lw=1, label="kritik")
+        done(fig, ax)
+    b = log.battery
+    if b is not None and "voltage" in b:
+        has_current = "current" in b and b["current"].abs().max() > 0.05
+        fig, axes = new("Batarya", "Voltaj (V)", *(["Akım (A)"] if has_current else []), shade=("BAT_",))
+        line(axes[0], b["voltage"], lw=1.1)
+        if has_current:
+            line(axes[1], b["current"], color="#ff7f0e")
+        done(fig)
     if log.motors is not None:
-        fig, ax = new("Motor çıkışları (PWM)")
+        fig, (ax,) = new("Motor çıkışları", "PWM (µs)", shade=("MOT_",))
         for col in log.motors.columns:
-            ax.plot(log.motors.index, log.motors[col], lw=0.7, label=col.upper())
-        _shade(ax, fs, ("MOT_",))
-        ax.legend(loc="upper right", fontsize=7, ncol=4)
-        out.append(("motors", _fig_png(fig)))
-    if log.attitude is not None:
-        fig, ax = new("Roll: istenen vs gerçek")
-        a = log.attitude
-        if "des_roll" in a:
-            ax.plot(a.index, a["des_roll"], lw=0.8, color="#999", ls="--", label="İstenen")
-        ax.plot(a.index, a["roll"], lw=0.8, label="Gerçek")
-        _shade(ax, fs, ("ATT_",))
-        ax.set_ylabel("°")
-        ax.legend(loc="upper right", fontsize=7)
-        out.append(("attitude", _fig_png(fig)))
-    if log.gps is not None and "nsats" in log.gps:
-        fig, ax = new("GPS kalitesi")
-        ax.plot(log.gps.index, log.gps["nsats"], lw=0.9, label="Uydu")
-        if "hdop" in log.gps:
-            ax2 = ax.twinx()
-            ax2.plot(log.gps.index, np.clip(log.gps["hdop"], 0, 10), lw=0.8, color="#d62728", label="HDOP")
-            ax2.set_ylabel("HDOP")
-            ax2.grid(False)
-        _shade(ax, fs, ("GPS_",))
-        out.append(("gps", _fig_png(fig)))
+            line(ax, log.motors[col], lw=0.7, label=col.upper())
+        done(fig, ax)
+    a = log.attitude
+    shown = [(n, c) for n, c in (("Roll (°)", "roll"), ("Pitch (°)", "pitch")) if a is not None and c in a]
+    if a is not None and shown:
+        fig, axes = new("Tutum: istenen ve gerçekleşen", *(n for n, _ in shown),
+                        shade=("ATT_", "SENSOR_ACCEL", "SENSOR_GYRO"))  # fmt: skip
+        for ax, (_, col) in zip(axes, shown, strict=True):
+            if f"des_{col}" in a:
+                line(ax, a[f"des_{col}"], color="#999", ls="--", label="İstenen")
+            line(ax, a[col], color="#1f77b4", label="Gerçek")
+        done(fig, axes[0])
+    g = log.gps
+    if g is not None and "nsats" in g:
+        has_hdop = "hdop" in g and g["hdop"].notna().any()
+        fig, axes = new("GPS kalitesi", "Uydu", *(["HDOP"] if has_hdop else []), shade=("GPS_",))
+        line(axes[0], g["nsats"])
+        if has_hdop:
+            line(axes[1], g["hdop"].clip(0, 10), color="#d62728")
+        done(fig)
     return out
 
 
@@ -177,23 +216,22 @@ def render_pdf(
 
     # ------------------------------------------------------------ başlık + skor
     pdf.set_fill_color(22, 50, 92)
-    pdf.rect(0, 0, 210, 30, "F")
-    pdf.set_xy(12, 8)
+    pdf.rect(0, 0, pdf.w, 34, "F")
     pdf.set_text_color(255, 255, 255)
+    pdf.set_y(7)
     pdf.set_font("DejaVu", "B", 18)
-    pdf.cell(0, 8, "Uçuş Analiz Raporu", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_x(12)
-    pdf.set_font("DejaVu", "", 9)
-    sub = f"{name} · {log.autopilot} {log.vehicle_type} · {log.firmware_version or '-'}"
+    pdf.cell(0, 9, "Uçuş Analiz Raporu", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("DejaVu", "", 10)
+    pdf.cell(0, 6, _fit(pdf, name, pdf.epw), new_x="LMARGIN", new_y="NEXT")
+    sub = [log.vehicle_label, log.firmware_version or "sürüm bilinmiyor", log.board or ""]
     if log.start_time_utc is not None:
-        sub += f" · {log.start_time_utc.strftime('%Y-%m-%d %H:%M UTC')}"
-    pdf.cell(0, 6, sub)
-    pdf.set_text_color(30, 30, 30)
-    pdf.set_xy(12, 36)
-    r, g, b = _hex_rgb(result.score_color)
+        sub.append(log.start_time_utc.strftime("%Y-%m-%d %H:%M UTC"))
+    pdf.set_font("DejaVu", "", 9)
+    pdf.cell(0, 5, _fit(pdf, " · ".join(x for x in sub if x), pdf.epw))
+    pdf.set_y(39)
     pdf.set_font("DejaVu", "B", 30)
-    pdf.set_text_color(r, g, b)
-    pdf.cell(32, 14, str(result.score))
+    pdf.set_text_color(*_hex_rgb(result.score_color))
+    pdf.cell(pdf.get_string_width(str(result.score)) + 3, 14, str(result.score))
     pdf.set_font("DejaVu", "B", 12)
     pdf.cell(0, 14, f"/ 100   Sağlık skoru: {result.score_label}")
     pdf.ln(14)
@@ -219,91 +257,88 @@ def render_pdf(
         pdf.para(nar["general"], 10)
 
     # ------------------------------------------------------------ bulgular
-    shown_recs: dict[str, str] = {}
+    shown_recs: dict[str, Finding] = {}
+    indent, label_w = 3.0, 18.0
+
+    def texts(f: Finding) -> tuple[str, str]:
+        when = f"  [{fmt_span(f.t_start, f.t_end)}]" if f.t_start is not None else ""
+        rec = f.recommendation
+        if rec and shown_recs.get(rec, f) is not f:
+            rec = same_advice(shown_recs[rec].title, f.title)
+        return f"{f.title}  ({f.code}){when}", rec
+
+    def block_height(f: Finding) -> float:
+        title, rec = texts(f)
+        width = pdf.epw - indent
+        h = pdf.height_of(title, width - label_w, 5.5, 10, "B") + pdf.height_of(f.description, width, 4.6, 9)
+        return h + (pdf.height_of("Ne yapmalı: " + rec, width, 4.6, 9, "B") if rec else 0.0) + 2
 
     def finding_block(f: Finding) -> None:
-        if pdf.get_y() > 265:
-            pdf.add_page()
-        rr, gg, bb = SEV_RGB[f.severity.value]
-        pdf.set_fill_color(rr, gg, bb)
-        y = pdf.get_y()
-        pdf.rect(pdf.l_margin, y, 1.6, 5.5, "F")
-        pdf.set_x(pdf.l_margin + 3)
+        pdf.need(block_height(f))  # başlık, açıklama ve öneri aynı sayfada kalır
+        title, rec = texts(f)
+        rgb = SEV_RGB[f.severity.value]
+        pdf.set_fill_color(*rgb)
+        pdf.rect(pdf.l_margin, pdf.get_y(), 1.6, 5.5, "F")
+        pdf.set_x(pdf.l_margin + indent)
         pdf.set_font("DejaVu", "B", 10)
-        pdf.set_text_color(rr, gg, bb)
-        pdf.cell(18, 5.5, f.severity.label_tr)
+        pdf.set_text_color(*rgb)
+        pdf.cell(label_w, 5.5, f.severity.label_tr)
         pdf.set_text_color(30, 30, 30)
-        when = f"  [{fmt_time(f.t_start)}]" if f.t_start is not None else ""
-        pdf.multi_cell(0, 5.5, f"{f.title}  ({f.code}){when}", new_x="LMARGIN", new_y="NEXT")
-        pdf.set_x(pdf.l_margin + 3)
+        pdf.multi_cell(0, 5.5, title, align="L", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_x(pdf.l_margin + indent)
         pdf.set_font("DejaVu", "", 9)
-        pdf.multi_cell(0, 4.6, f.description, new_x="LMARGIN", new_y="NEXT")
-        if f.recommendation:
-            pdf.set_x(pdf.l_margin + 3)
-            pdf.set_font("DejaVu", "", 9)
+        pdf.multi_cell(0, 4.6, f.description, align="L", new_x="LMARGIN", new_y="NEXT")
+        if rec:
+            shown_recs.setdefault(f.recommendation, f)
+            pdf.set_x(pdf.l_margin + indent)
             pdf.set_text_color(31, 78, 140)
-            if f.recommendation in shown_recs:
-                rec = f"“{shown_recs[f.recommendation]}” bulgusundaki öneriyle aynı."
-            else:
-                rec = f.recommendation
-                shown_recs[f.recommendation] = f.title
-            pdf.multi_cell(0, 4.6, "**Ne yapmalı:** " + rec.replace("**", ""), new_x="LMARGIN", new_y="NEXT",
-                           markdown=True)  # fmt: skip
+            pdf.multi_cell(0, 4.6, "**Ne yapmalı:** " + rec.replace("**", ""), align="L", new_x="LMARGIN",
+                           new_y="NEXT", markdown=True)  # fmt: skip
             pdf.set_text_color(30, 30, 30)
         pdf.ln(2)
 
-    pdf.h2(f"Bulgular ({len(result.health_findings)})")
-    if not result.health_findings:
-        pdf.para("Bulgu yok — uçuş verisi tüm kontrollerden geçti.", 10)
-    for f in result.health_findings:
-        finding_block(f)
+    def section(title: str, intro: str, findings: list[Finding], empty: str = "") -> None:
+        intro_h = pdf.height_of(intro, pdf.epw, 5, 8.5) if intro else 0.0
+        pdf.h2(title, keep=intro_h + (block_height(findings[0]) if findings else 6.0))
+        if intro:
+            pdf.para(intro, 8.5)
+        if not findings and empty:
+            pdf.para(empty, 10)
+        for f in findings:
+            finding_block(f)
 
+    section(f"Bulgular ({len(result.health_findings)})", "", result.health_findings,
+            "Bulgu yok — uçuş verisi tüm kontrollerden geçti.")  # fmt: skip
     if result.security:
-        pdf.h2(f"Güvenlik Değerlendirmesi — risk: {result.security['risk_level']}")
-        pdf.para(result.security.get("note", ""), 8.5)
-        if not result.security_findings:
-            pdf.para("Saldırı veya yetkisiz müdahale belirtisi bulunmadı.", 10)
-        for f in result.security_findings:
-            finding_block(f)
-
+        section(f"Güvenlik Değerlendirmesi — risk: {result.security['risk_level']}", result.security.get("note", ""),
+                result.security_findings, "Saldırı veya yetkisiz müdahale belirtisi bulunmadı.")  # fmt: skip
     if result.anomaly:
-        pdf.h2(f"ML Anomali Tespiti ({result.anomaly.get('model', '')})")
-        pdf.para(
-            f"{result.anomaly.get('n_windows', 0)} pencere incelendi; eşik üstü oran "
-            f"%{100 * result.anomaly.get('anomaly_fraction', 0):.1f}. ML bulguları sağlık skoruna dahil edilmez."
-            + (
-                f" Modelin eğitim verisi: {result.anomaly['training']}."
-                if result.anomaly.get("training")
-                else ""
-            ),
-            8.5,
-        )
-        for f in result.anomaly_findings:
-            finding_block(f)
+        section(f"ML Anomali Tespiti ({result.anomaly.get('model', '')})", ml_note(result), result.anomaly_findings,
+                "Normal uçuşlardan sapan bölüm bulunmadı.")  # fmt: skip
 
     pdf.h2("Önerilen adımlar")
     for i, rec in enumerate(nar["recommendations"], 1):
         pdf.para(f"{i}. {rec}", 9)
-
-    # ------------------------------------------------------------ grafikler
-    charts = _charts(result, cfg)
-    if charts:
-        pdf.add_page()
-        pdf.h2("Grafikler")
-        for _, buf in charts:
-            if pdf.get_y() > 230:
-                pdf.add_page()
-            pdf.image(buf, x=pdf.l_margin, w=186)
-            pdf.ln(2)
 
     # ------------------------------------------------------------ zaman çizelgesi
     tl = s.get("timeline", [])
     if tl:
         pdf.h2("Zaman çizelgesi")
         pdf.set_font("DejaVu", "", 9)
-        for e in tl[:80]:
+        for e in tl[:MAX_TIMELINE]:
             pdf.cell(22, 5, fmt_time(e["t"]))
-            pdf.multi_cell(0, 5, str(e.get("text", "")), new_x="LMARGIN", new_y="NEXT")
+            pdf.multi_cell(0, 5, str(e.get("text", "")), align="L", new_x="LMARGIN", new_y="NEXT")
+        if len(tl) > MAX_TIMELINE:
+            pdf.para(f"… ve {len(tl) - MAX_TIMELINE} olay daha (tamamı HTML raporda).", 9)
+
+    # ------------------------------------------------------------ grafikler
+    charts = _charts(result, cfg)
+    if charts:
+        pdf.add_page()
+        pdf.h2("Grafikler")
+        for buf in charts:
+            pdf.image(buf, x=pdf.l_margin, w=pdf.epw)
+            pdf.ln(2)
     return bytes(pdf.output())
 
 

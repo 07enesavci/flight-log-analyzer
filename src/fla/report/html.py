@@ -9,12 +9,12 @@ from typing import Any
 from jinja2 import Environment, PackageLoader, select_autoescape
 
 from fla import __version__
-from fla.analyzers.util import fmt_time
+from fla.analyzers.util import fmt_span, fmt_time
 from fla.config import load_config
 from fla.models import AnalysisResult
-from fla.narrative import build_narrative
+from fla.narrative import build_narrative, ml_note, same_advice
 from fla.report.maps import flight_map, map_html
-from fla.report.plots import PLOT_TITLES, all_figures
+from fla.report.plots import TIME_PLOTS, all_figures
 
 SEV_TR = {"info": "Bilgi", "warning": "Uyarı", "critical": "Kritik"}
 PLOTLY_CONFIG = {"displaylogo": False, "responsive": True, "scrollZoom": True,
@@ -26,15 +26,19 @@ def _env() -> Environment:
         loader=PackageLoader("fla.report", "templates"), autoescape=select_autoescape(["html", "j2"])
     )
     env.globals["fmt_time"] = fmt_time
+    env.globals["fmt_span"] = fmt_span
     return env
 
 
 def plotly_js(offline: bool = True) -> str:
-    if offline:
-        from plotly.offline import get_plotlyjs
+    from plotly.offline import get_plotlyjs, get_plotlyjs_version
 
+    if offline:
         return f'<script type="text/javascript">{get_plotlyjs()}</script>'
-    return '<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>'
+    # grafik verisini üreten kütüphane hangi plotly.js ile geliyorsa o sürüm
+    return (
+        f'<script src="https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js" charset="utf-8"></script>'
+    )
 
 
 def _stats(result: AnalysisResult) -> list[tuple[str, str]]:
@@ -70,7 +74,7 @@ def render_html(
         html = fig.to_html(
             full_html=False, include_plotlyjs=False, config=PLOTLY_CONFIG, div_id=f"plot-{key}"
         )
-        plots.append((key, PLOT_TITLES.get(key, key), html))
+        plots.append((key, key in TIME_PLOTS, html))
     fmap = None
     try:
         fmap = flight_map(result)
@@ -90,20 +94,23 @@ def render_html(
         ("Parametre sayısı", len(log.params)),
         ("Tablolar", ", ".join(log.available_tables())),
     ]
-    f_dicts = [f.to_dict() for f in result.findings]
+    targets = {*figs, "map"} if fmap is not None else set(figs)
+    f_dicts = [
+        {**f.to_dict(), "span": f.span, "plots": [h for h in f.plot_hint if h in targets]}
+        for f in result.findings
+    ]
     # Aynı öneri birden çok bulguda tekrarlanmasın: ilk geçtiği bulgunun başlığına atıf yap
     first_rec: dict[str, str] = {}
     for d in f_dicts:
         rec = d.get("recommendation") or ""
         if rec and rec in first_rec:
-            d["rec_same_as"] = first_rec[rec]
+            d["recommendation"] = same_advice(first_rec[rec], d["title"])
         elif rec:
             first_rec[rec] = d["title"]
     tpl = _env().get_template("report.html.j2")
     return tpl.render(
         file_name=Path(log.source_path).name,
-        autopilot={"ardupilot": "ArduPilot", "px4": "PX4"}.get(log.autopilot, log.autopilot),
-        vehicle=log.vehicle_type,
+        vehicle=log.vehicle_label,
         firmware=log.firmware_version,
         board=log.board,
         start_time=log.start_time_utc.strftime("%Y-%m-%d %H:%M UTC")
@@ -117,9 +124,12 @@ def render_html(
         narrative=build_narrative(result),
         llm_summary=llm_summary,
         llm_model=llm_model,
-        health_findings=[d for d in f_dicts if d["category"] != "security"],
+        health_findings=[d for d in f_dicts if d["category"] not in ("security", "anomaly")],
+        ml_findings=[d for d in f_dicts if d["category"] == "anomaly"],
         security_findings=[d for d in f_dicts if d["category"] == "security"],
         security=result.security,
+        ml_model=(result.anomaly or {}).get("model", ""),
+        ml_note=ml_note(result),
         map_html=map_html(fmap) if fmap is not None else "",
         plots=plots,
         timeline=result.summary.get("timeline", []),

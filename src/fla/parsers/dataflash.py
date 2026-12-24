@@ -4,19 +4,23 @@ pymavlink'in ``DFReader``'ı mesajları tek tek Python nesnesine çevirdiği iç
 büyük loglarda yavaştır. Bu modül dosyayı bir kez tarayıp her mesaj tipinin
 konumlarını (offset) toplar, ardından her tipi tek seferde numpy yapılandırılmış
 dizisi olarak çözer. Bozuk/yarım kalmış loglarda bir sonraki geçerli başlığa
-atlayarak (resync) devam eder.
+atlayarak (resync) devam eder. Metin biçimli ``.log`` dosyaları için
+:func:`read_text_log` aynı arayüzü verir.
 
 Format referansı: https://ardupilot.org/dev/docs/code-overview-adding-a-new-log-message.html
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from fla.parsers.timestamps import valid_times
 
 HEAD1 = 0xA3
 HEAD2 = 0x95
@@ -34,6 +38,7 @@ FORMAT_TYPES: dict[str, tuple[str, float | None]] = {
     "H": ("<u2", None),
     "i": ("<i4", None),
     "I": ("<u4", None),
+    "g": ("<f2", None),
     "f": ("<f4", None),
     "d": ("<f8", None),
     "n": ("S4", None),
@@ -82,6 +87,12 @@ class MessageFormat:
     def payload_size(self) -> int:
         return int(self.dtype().itemsize)
 
+    def time_column(self) -> str | None:
+        """Açılıştan beri geçen zamanı tutan alan. Eski GPS mesajında TimeMS GPS hafta zamanıdır, sayılmaz."""
+        if "TimeUS" in self.columns:
+            return "TimeUS"
+        return "TimeMS" if "TimeMS" in self.columns and not self.name.startswith("GPS") else None
+
 
 @dataclass
 class DataFlashLog:
@@ -122,25 +133,13 @@ class DataFlashLog:
         if offs is None or len(offs) == 0:
             return None
         if self._time_ref is None:
-            best: tuple[int, str, str] | None = None
-            for n, f in self.formats.items():
-                col = "TimeUS" if "TimeUS" in f.columns else "TimeMS" if "TimeMS" in f.columns else None
-                # eski GPS'te TimeMS GPS hafta zamanıdır, açılış zamanı değil
-                if col is None or n.startswith("GPS"):
-                    continue
-                cnt = len(self.offsets.get(f.type_id, ()))
-                if cnt and (best is None or cnt > best[0]):
-                    best = (cnt, n, col)
+            best = max(self._times_us(), key=lambda x: len(x[1]), default=None)
             if best is None:
                 self._time_ref = (np.zeros(0, dtype=np.int64), np.zeros(0))
             else:
-                _, n, col = best
-                ref = self.get(n)
-                assert ref is not None
-                t_us = ref[col].to_numpy(dtype=np.float64) * (1.0 if col == "TimeUS" else 1000.0)
-                ref_offs = self.offsets[self.formats[n].type_id]
+                ref_offs = self.offsets[self.formats[best[0]].type_id]
                 order = np.argsort(ref_offs, kind="stable")
-                self._time_ref = (ref_offs[order], t_us[order])
+                self._time_ref = (ref_offs[order], best[1][order])
         r_offs, r_t = self._time_ref
         if len(r_offs) == 0:
             return None
@@ -179,6 +178,44 @@ class DataFlashLog:
         df = pd.DataFrame(data)
         self._cache[name] = df
         return df
+
+    def _times_us(self) -> list[tuple[str, np.ndarray]]:
+        """Zaman alanı olan her mesaj tipi için (ad, zaman damgaları µs). Diğer alanlar çözülmez."""
+        out: list[tuple[str, np.ndarray]] = []
+        for name, fmt in self.formats.items():
+            col, offs = fmt.time_column(), self.offsets.get(fmt.type_id)
+            if col is None or offs is None or len(offs) == 0:
+                continue
+            if name in self._cache:
+                t = self._cache[name][col].to_numpy(dtype=np.float64)
+            elif self._buf is not None:
+                sub, at = fmt.dtype().fields[col][:2]  # type: ignore[index]  # alanı olan dtype'ta None değil
+                idx = offs[:, None] + (3 + at + np.arange(sub.itemsize))[None, :]
+                t = self._buf[idx].view(sub).reshape(-1).astype(np.float64)
+            else:  # metin logunda çözülmemiş tip
+                continue
+            out.append((name, t if col == "TimeUS" else t * 1000.0))
+        return out
+
+    def drop_bad_times(self) -> None:
+        """Zaman damgası dosyadaki komşu kayıtlarla tutarsız (bozulmuş) kayıtları atar."""
+        times = self._times_us()
+        if not times:
+            return
+        offs = np.concatenate([self.offsets[self.formats[n].type_id] for n, _ in times])
+        order = np.argsort(offs, kind="stable")
+        ok = np.empty(len(offs), dtype=bool)
+        ok[order] = valid_times(np.concatenate([t for _, t in times])[order] / 1e6)
+        if ok.all():
+            return
+        for (name, _), keep in zip(
+            times, np.split(ok, np.cumsum([len(t) for _, t in times])[:-1]), strict=True
+        ):
+            fmt = self.formats[name]
+            self.offsets[fmt.type_id] = self.offsets[fmt.type_id][keep]
+            self.bad_bytes += int((~keep).sum()) * fmt.length
+            if name in self._cache:
+                self._cache[name] = self._cache[name][keep].reset_index(drop=True)
 
     def iter_frames(self, names: Iterable[str]) -> dict[str, pd.DataFrame]:
         out: dict[str, pd.DataFrame] = {}
@@ -277,4 +314,88 @@ def read_dataflash(path: str | Path, data: bytes | None = None) -> DataFlashLog:
                 del log.formats[name]
         except DataFlashError:
             del log.formats[name]
+    log.drop_bad_times()
+    return log
+
+
+# ---------------------------------------------------------------------- metin (.log)
+def _parse_text_fmt(rest: str, type_id: int) -> MessageFormat | None:
+    parts = [x.strip() for x in rest.split(",", 4)]
+    if len(parts) < 5:
+        return None
+    _, length, name, fmt, cols = parts
+    columns = [c.strip() for c in cols.split(",")]
+    if not name or not length.isdigit() or len(columns) != len(fmt) or set(fmt) - set(FORMAT_TYPES):
+        return None
+    return MessageFormat(type_id, int(length), name, fmt, columns)
+
+
+def _text_frame(mf: MessageFormat, rows: list[list[str]]) -> tuple[pd.DataFrame, np.ndarray]:
+    """Metin alanlarını format karakterine göre çevirir. Sayı alanı çözülemeyen satırlar geçersiz sayılır."""
+    ok = np.ones(len(rows), dtype=bool)
+    data: dict[str, object] = {}
+    for ch, col, vals in zip(mf.fmt, mf.dtype().names or (), zip(*rows, strict=True), strict=True):
+        if ch in "nNZ":
+            data[col] = np.array(vals, dtype=object)
+        elif ch == "a":
+            arrays = [np.array(re.findall(r"-?\d+", v), dtype=np.int64) for v in vals]
+            ok &= np.array([len(a) == 32 for a in arrays])
+            data[col] = arrays
+        else:
+            num = pd.to_numeric(pd.Series(vals), errors="coerce")
+            text = num.isna().to_numpy() & np.array([v.lower().lstrip("-") != "nan" for v in vals])
+            if ch == "M" and text.any():  # uçuş modu numara yerine adıyla yazılmış
+                data[col] = np.array(vals, dtype=object)
+                continue
+            ok &= ~text
+            data[col] = num.to_numpy()
+    df = pd.DataFrame(data)
+    return (df if ok.all() else df[ok].reset_index(drop=True)), ok
+
+
+def read_text_log(path: str | Path, names: Iterable[str] | None = None) -> DataFlashLog:
+    """Metin biçimli DataFlash logunu (``.log``, ör. Mission Planner "Convert .Bin to .Log") okur.
+
+    Değerler metinde ölçeklenmiş hâldedir. Bozuk veya alanı eksik satırlar atlanır ve ``bad_bytes`` ile sayılır.
+    ``names`` verilirse yalnızca bu mesaj tipleri çözülür (diğerleri sadece sayılır).
+    """
+    log = DataFlashLog(path=str(path))
+    log.formats["FMT"] = MessageFormat(FMT_ID, FMT_LEN, "FMT", FMT_FORMAT, FMT_COLUMNS.split(","))
+    wanted = None if names is None else set(names)
+    rows: dict[str, list[list[str]]] = {}
+    offsets: dict[str, list[int]] = {}
+    pos = 0
+    with open(path, "rb") as fh:
+        for raw in fh:
+            start, pos = pos, pos + len(raw)
+            name, _, rest = raw.decode("utf-8", errors="replace").strip().partition(",")
+            name = name.strip()
+            if name == "FMT":
+                new = _parse_text_fmt(rest, type_id=FMT_ID + len(log.formats))
+                if new is None:
+                    log.bad_bytes += len(raw)
+                elif new.name not in log.formats:
+                    log.formats[new.name] = new
+                continue
+            mf = log.formats.get(name)
+            if mf is None:
+                log.bad_bytes += len(raw) if name else 0
+                continue
+            # son alan metinse (MSG) virgül içerebilir; dizi alanları köşeli parantez içindedir
+            split = re.split(r",(?![^\[]*\])", rest) if "a" in mf.fmt else rest.split(",", len(mf.fmt) - 1)
+            if len(split) != len(mf.fmt):
+                log.bad_bytes += len(raw)
+                continue
+            offsets.setdefault(name, []).append(start)
+            if wanted is None or name in wanted:
+                rows.setdefault(name, []).append([v.strip() for v in split])
+    for name, offs in offsets.items():
+        kept = np.asarray(offs, dtype=np.int64)
+        if name in rows:
+            df, ok = _text_frame(log.formats[name], rows.pop(name))
+            log.bad_bytes += int((~ok).sum()) * log.formats[name].length
+            kept = kept[ok]
+            log._cache[name] = df
+        log.offsets[log.formats[name].type_id] = kept
+    log.drop_bad_times()
     return log

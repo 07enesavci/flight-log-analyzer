@@ -35,7 +35,7 @@ class Chunk:
     codes: tuple[str, ...]
 
 
-CODE_RE = re.compile(r"\b(?:VIB|BAT|MOT|ESC|GPS|MAG|ATT|EKF|PWR|EVT|SEC|ML|SWARM)_[A-Z_]+\b")
+CODE_RE = re.compile(r"\b(?:VIB|BAT|MOT|ESC|GPS|MAG|SENSOR|ATT|EKF|PWR|EVT|PLANE|SEC|ML|SWARM)_[A-Z0-9_]+\b")
 
 
 def _split(source: str, text: str) -> list[Chunk]:
@@ -51,6 +51,14 @@ def _split(source: str, text: str) -> list[Chunk]:
     return chunks
 
 
+def _read_note(path: Path) -> str:
+    raw = path.read_bytes()
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:  # Türkçe Windows'ta eski Not Defteri kodlaması
+        return raw.decode("cp1254", "replace")
+
+
 @lru_cache(maxsize=1)
 def load_chunks() -> tuple[Chunk, ...]:
     out: list[Chunk] = []
@@ -61,7 +69,7 @@ def load_chunks() -> tuple[Chunk, ...]:
     extra = os.environ.get("FLA_RAG_DIR")
     if extra and Path(extra).is_dir():
         for p in sorted(Path(extra).glob("*.md")):
-            out += _split(p.name, p.read_text(encoding="utf-8"))
+            out += _split(p.name, _read_note(p))
     return tuple(out)
 
 
@@ -102,7 +110,7 @@ def _chunk_embeddings(client: Any, model: str, chunks: tuple[Chunk, ...]) -> np.
             if emb.shape[0] == len(texts):
                 _EMB_MEM[key] = emb
                 return emb
-        except (OSError, ValueError):
+        except (OSError, ValueError, EOFError):  # yarım kalmış dosya: yeniden hesapla
             pass
     emb = _unit(np.asarray(client.embed(texts, model), dtype=np.float32))
     if emb.shape[0] != len(texts):
@@ -162,11 +170,12 @@ def search(query: str, k: int = 4, codes: list[str] | None = None, client: Any =
 def context_for(
     query: str, codes: list[str] | None = None, k: int = 4, max_chars: int = 3500, client: Any = None
 ) -> str:
-    out, total = [], 0
+    out, left = [], max_chars
     for c in search(query, k=k, codes=codes, client=client):
         piece = f"[{c.source} › {c.title}]\n{c.text}"
-        if total + len(piece) > max_chars:
-            break
-        out.append(piece)
-        total += len(piece)
+        if len(piece) > max_chars // 2:  # uzun bir not diğerlerine yer bıraksın
+            piece = piece[: max_chars // 2 - 1].rstrip() + "…"
+        if len(piece) <= left:
+            out.append(piece)
+            left -= len(piece) + 2  # aradaki boş satır
     return "\n\n".join(out)

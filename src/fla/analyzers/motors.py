@@ -8,25 +8,59 @@ import numpy as np
 import pandas as pd
 
 from fla.analyzers.base import BaseAnalyzer
-from fla.analyzers.util import airborne_part, hover_mask, interp_to, runs, throttle_series
+from fla.analyzers.util import (
+    airborne_part,
+    hover_mask,
+    interp_to,
+    runs,
+    single_outlier,
+    throttle_series,
+)
 from fla.models import Finding, FlightLog, Severity
 
-# Quad motor konumları (x: ileri +, y: sağ +) ve dönüş yönü (+1 CCW, -1 CW) — ArduPilot sıralaması
-QUAD_LAYOUTS: dict[str, dict[int, tuple[float, float, int]]] = {
-    "X": {1: (1, 1, 1), 2: (-1, -1, 1), 3: (1, -1, -1), 4: (-1, 1, -1)},
-    "PLUS": {1: (0, 1, 1), 2: (0, -1, 1), 3: (1, 0, -1), 4: (-1, 0, -1)},
+Layout = dict[int, tuple[float, float, int]]
+
+# Quad motor konumları (x: ileri +, y: sağ +) ve dönüş yönü (+1 CCW, -1 CW, 0 yaw'a katkısı yok).
+# Anahtar ArduPilot FRAME_TYPE; kaynak: AP_MotorsMatrix::setup_quad_matrix. V kuyruk (4) ve A kuyruk (5)
+# gövdelerde ön/arka motorlar tasarım gereği farklı yüklendiğinden denge yorumu yapılmaz.
+_X: Layout = {1: (1, 1, 1), 2: (-1, -1, 1), 3: (1, -1, -1), 4: (-1, 1, -1)}
+_PLUS: Layout = {1: (0, 1, 1), 2: (0, -1, 1), 3: (1, 0, -1), 4: (-1, 0, -1)}
+_BF_X: Layout = {1: (-1, 1, -1), 2: (1, 1, 1), 3: (-1, -1, 1), 4: (1, -1, -1)}
+
+
+def _spin(layout: Layout, factor: int) -> Layout:
+    return {m: (x, y, yaw * factor) for m, (x, y, yaw) in layout.items()}
+
+
+QUAD_LAYOUTS: dict[int, Layout] = {
+    0: _PLUS,
+    1: _X,
+    2: _X,  # V
+    3: _spin(_X, -1),  # H
+    6: _spin(_PLUS, -1),
+    12: _BF_X,
+    13: {1: (1, 1, 1), 2: (1, -1, -1), 3: (-1, -1, 1), 4: (-1, 1, -1)},  # DJI X
+    14: {1: (1, 1, 1), 2: (-1, 1, -1), 3: (-1, -1, 1), 4: (1, -1, -1)},  # saat yönünde X
+    16: _spin(_PLUS, 0),  # NYT: yaw servolarla
+    17: _spin(_X, 0),
+    18: _spin(_BF_X, -1),
+    19: {1: (1, 1, 1), 2: (-1, 0, -1), 3: (-1, 0, 1), 4: (1, -1, -1)},  # Y4
 }
-SIDE_TR = {(1, 0): "ön", (-1, 0): "arka", (0, 1): "sağ", (0, -1): "sol"}
 
 
-def quad_layout(log: FlightLog) -> dict[int, tuple[float, float, int]] | None:
+def quad_layout(log: FlightLog) -> Layout | None:
+    """Dört motorlu gövdede motorların konumu ve dönüş yönü; bilinmeyen gövde tipinde ``None``."""
     if log.motors is None or log.motors.shape[1] != 4:
         return None
     if log.autopilot == "px4":
-        # PX4 quad X: 1 ön sağ CCW, 2 arka sol CCW, 3 ön sol CW, 4 arka sağ CW (ArduPilot ile aynı düzen)
-        return QUAD_LAYOUTS["X"]
-    ftype = int(log.params.get("FRAME_TYPE", 1))
-    return QUAD_LAYOUTS["PLUS"] if ftype == 0 else QUAD_LAYOUTS["X"]
+        rotors = [[log.params.get(f"CA_ROTOR{k}_{f}", 0.0) for f in ("PX", "PY", "KM")] for k in range(4)]
+        if all(km and (px or py) for px, py, km in rotors):
+            return {
+                k + 1: (float(np.sign(px)), float(np.sign(py)), int(np.sign(km)))
+                for k, (px, py, km) in enumerate(rotors)
+            }
+        return _X  # PX4 quad X varsayılanı ArduPilot X ile aynı düzendedir
+    return QUAD_LAYOUTS.get(int(log.params.get("FRAME_TYPE", 1)))
 
 
 class MotorAnalyzer(BaseAnalyzer):
@@ -48,73 +82,25 @@ class MotorAnalyzer(BaseAnalyzer):
         out: list[Finding] = []
 
         # ---------------------------------------------------------------- hover dengesizliği
+        # Yeterli hover yoksa denge yorumlanmaz: ileri uçuşta ve manevrada motorlar doğal olarak farklı çalışır
         hm = hover_mask(log, norm.index, cfg)
-        hover = norm[hm]
         hover_s = float(hm.sum()) / max(_rate(norm), 1e-6)
-        if hover_s < float(c.get("hover_min_duration_s", 3.0)):
-            hover = air  # hover bulunamadı: tüm uçuş
-        means = hover.mean()
+        has_hover = hover_s >= float(c.get("hover_min_duration_s", 3.0))
+        means = norm[hm].mean()
         overall = float(means.mean())
-        if overall > 0.05:
+        if has_hover and overall > 0.05:
             dev = (means - overall) / overall
             warn = float(c.get("hover_imbalance_warn", 0.10))
             crit = float(c.get("hover_imbalance_critical", 0.20))
-            high = [int(m[1:]) for m, d in dev.items() if d > warn]
-            layout = quad_layout(log)
             metrics = {f"hover_{k}": float(v) for k, v in means.items()}
             metrics.update({f"dev_{k}": float(v) for k, v in dev.items()})
-            classified = False
-            if layout and len(high) == 2:
-                a, b = (layout[high[0]], layout[high[1]])
-                if a[2] != b[2]:  # farklı dönüş yönü → komşu motorlar → ağırlık merkezi
-                    side = (np.sign(a[0] + b[0]), np.sign(a[1] + b[1]))
-                    side_txt = SIDE_TR.get((int(side[0]), int(side[1])), "bir")
-                    classified = True
-                    out.append(
-                        self.finding(
-                            "MOT_COG_OFFSET",
-                            Severity.WARNING,
-                            f"Ağırlık merkezi {side_txt} tarafa kaymış",
-                            f"Hover'da {side_txt} taraftaki motorlar (M{high[0]}, M{high[1]}) ortalamadan "
-                            f"%{dev.iloc[high[0] - 1] * 100:.0f} / %{dev.iloc[high[1] - 1] * 100:.0f} daha fazla "
-                            f"çalışıyor. Bu, ağırlık merkezinin {side_txt} tarafa kaydığını gösterir.",
-                            "Batarya ve yük konumunu ayarlayarak ağırlık merkezini gövde merkezine getirin; "
-                            "denge noktasını gövdeyi iki parmakla kaldırarak kontrol edin.",
-                            metrics=metrics,
-                            plot_hint=["motors"],
-                        )
-                    )
-                else:  # çapraz (aynı yönde dönen) çift → yaw dengesizliği
-                    classified = True
-                    out.append(self._yaw_finding(dev, layout, metrics, both_high=high))
-            if not classified and len(high) >= 1:
-                k = int(dev.idxmax()[1:])
-                d = float(dev.max())
-                sev = Severity.CRITICAL if d > crit else Severity.WARNING
-                out.append(
-                    self.finding(
-                        "MOT_IMBALANCE",
-                        sev,
-                        f"Motor {k} sürekli yüksek çalışıyor",
-                        f"Hover'da M{k} çıkışı ortalamadan %{d * 100:.0f} fazla (sınır %{warn * 100:.0f}). "
-                        f"Ortalama motor çıkışları: "
-                        + ", ".join(f"{m.upper()}={v:.2f}" for m, v in means.items())
-                        + ". Tek bir motorun sürekli fazla çalışması o motorun itki üretemediğini gösterir.",
-                        f"M{k} için: motor yataklarını ve sargısını, ESC'yi, pervaneyi (doğru yön, hasar, sıkılık) "
-                        "kontrol edin; motorun gövdeye dik monte edildiğinden emin olun. Motorlar arası sıcaklık "
-                        "farkı (uçuş sonrası elle) ipucu verir.",
-                        metrics=metrics,
-                        plot_hint=["motors"],
-                    )
-                )
-            # CW/CCW grup farkı (dengesizlik zaten yaw olarak sınıflanmadıysa)
-            if layout and not any(f.code == "MOT_YAW_IMBALANCE" for f in out):
-                ccw = np.mean([means.iloc[m - 1] for m, v in layout.items() if v[2] == 1])
-                cw = np.mean([means.iloc[m - 1] for m, v in layout.items() if v[2] == -1])
-                gdiff = (ccw - cw) / overall
-                metrics["yaw_group_diff"] = float(gdiff)
-                if abs(gdiff) > float(c.get("yaw_group_imbalance_warn", 0.15)) and not out:
-                    out.append(self._yaw_finding(dev, layout, metrics, group_diff=float(gdiff)))
+            weak = single_outlier(means)
+            if weak is not None and dev[weak] > warn:
+                out.append(self._single_finding(str(weak), means, dev, warn, crit, metrics))
+            else:
+                out += self._group_findings(quad_layout(log), means, overall, c, metrics)
+                if len(means) > 4 and float(dev.max()) > crit:  # altı ve sekiz motorda grup yorumu yapılmıyor
+                    out.append(self._mixed_finding(means, dev, metrics))
 
         # ---------------------------------------------------------------- doyum
         margin = float(c.get("saturation_margin_pwm", 50)) / (pmax - pmin)
@@ -129,7 +115,7 @@ class MotorAnalyzer(BaseAnalyzer):
                     "MOT_SATURATION",
                     Severity.CRITICAL if frac > 0.10 else Severity.WARNING,
                     "Motor çıkışı doyumda (maksimuma yakın)",
-                    f"Uçuşun %{frac * 100:.1f}'inde en az bir motor maksimum PWM'e ({pmax:.0f}) "
+                    f"Uçuşun %{frac * 100:.1f} kadarında en az bir motor maksimum PWM'e ({pmax:.0f}) "
                     f"{c.get('saturation_margin_pwm', 50)} µs'den yakın; en çok {worst.upper()} "
                     f"(%{per_motor[worst] * 100:.1f}). Doyumda kontrolcü tutum ve irtifayı aynı anda "
                     f"koruyamaz; kontrol otoritesi kaybı riski vardır.",
@@ -145,10 +131,8 @@ class MotorAnalyzer(BaseAnalyzer):
         # ---------------------------------------------------------------- hover gazı
         thr = throttle_series(log)
         hover_thr = None
-        if thr is not None:
-            vals = interp_to(thr, norm.index[hm]) if hm.sum() > 5 else interp_to(thr, air.index)
-            if len(vals):
-                hover_thr = float(np.nanmedian(vals))
+        if thr is not None and has_hover:
+            hover_thr = float(np.nanmedian(interp_to(thr, norm.index[hm])))
         if hover_thr is None or not np.isfinite(hover_thr):
             hover_thr = log.params.get("MOT_THST_HOVER")
         if hover_thr is not None and hover_thr > float(c.get("hover_throttle_warn", 0.6)):
@@ -167,33 +151,125 @@ class MotorAnalyzer(BaseAnalyzer):
             )
         return out
 
-    def _yaw_finding(
+    def _single_finding(
         self,
+        motor: str,
+        means: pd.Series,
         dev: pd.Series,
-        layout: dict[int, tuple[float, float, int]],
+        warn: float,
+        crit: float,
         metrics: dict[str, Any],
-        both_high: list[int] | None = None,
-        group_diff: float | None = None,
     ) -> Finding:
-        if both_high:
-            spin = "saat yönünün tersine (CCW)" if layout[both_high[0]][2] == 1 else "saat yönünde (CW)"
-            detail = (
-                f"çapraz motorlar M{both_high[0]} ve M{both_high[1]} ({spin} dönen grup) daha fazla çalışıyor"
-            )
-        else:
-            spin = "CCW" if (group_diff or 0) > 0 else "CW"
-            detail = f"{spin} grubu ortalamadan %{abs(group_diff or 0) * 100:.0f} fazla çalışıyor"
+        k, d = motor.upper(), float(dev[motor])
         return self.finding(
-            "MOT_YAW_IMBALANCE",
-            Severity.WARNING,
-            "Yaw (dönüş) dengesizliği",
-            f"Hover'da {detail}. Kontrolcü aracın kendi ekseni etrafında dönmesini engellemek için bir "
-            "dönüş yönündeki motorları sürekli daha fazla çalıştırıyor.",
-            "Motorların gövdeye tam dik monte edildiğini (eğik motor) kontrol edin; kolların burulmasını, "
-            "pervane yönlerini ve aynı tip pervane kullanıldığını doğrulayın.",
+            "MOT_IMBALANCE",
+            Severity.CRITICAL if d > crit else Severity.WARNING,
+            f"Motor {k[1:]} sürekli yüksek çalışıyor",
+            f"Hover'da {k} çıkışı ortalamadan %{d * 100:.0f} fazla (sınır %{warn * 100:.0f}). Ortalama motor "
+            f"çıkışları: {_levels(means)}. Diğer motorlar birbirine yakınken tek bir motorun sürekli fazla "
+            "çalışması, o motorun itki üretemediğini gösterir.",
+            f"{k} için: motor yataklarını ve sargısını, ESC'yi, pervaneyi (doğru yön, hasar, sıkılık) "
+            "kontrol edin; motorun gövdeye dik monte edildiğinden emin olun. Motorlar arası sıcaklık "
+            "farkı (uçuş sonrası elle) ipucu verir.",
             metrics=metrics,
             plot_hint=["motors"],
         )
+
+    def _mixed_finding(self, means: pd.Series, dev: pd.Series, metrics: dict[str, Any]) -> Finding:
+        return self.finding(
+            "MOT_IMBALANCE",
+            Severity.WARNING,
+            "Motorlar arasında büyük fark var",
+            f"Hover'da en çok çalışan motor ({str(dev.idxmax()).upper()}) ortalamadan %{dev.max() * 100:.0f} fazla. "
+            f"Ortalama motor çıkışları: {_levels(means)}. Fark tek bir motora veya tek bir nedene "
+            "bağlanamıyor; ağırlık merkezi kayması, eğik motor ve zayıf motor birlikte olabilir.",
+            "Önce ağırlık merkezini ortalayın ve motorların gövdeye dik olduğunu doğrulayın; fark sürerse en çok "
+            "çalışan motorun pervanesini, yataklarını ve ESC'sini kontrol edin.",
+            metrics=metrics,
+            plot_hint=["motors"],
+        )
+
+    def _group_findings(
+        self,
+        layout: Layout | None,
+        means: pd.Series,
+        overall: float,
+        c: dict[str, Any],
+        metrics: dict[str, Any],
+    ) -> list[Finding]:
+        """Ön-arka, sağ-sol ve CCW-CW grup farkları: dört motorda birbirinden bağımsız üç denge ekseni."""
+        if layout is None:
+            return []
+
+        def split(axis: int) -> tuple[float, list[int], list[int]]:
+            plus = [m for m, v in layout.items() if v[axis] > 0]
+            minus = [m for m, v in layout.items() if v[axis] < 0]
+            if not plus or not minus:
+                return 0.0, plus, minus
+            diff = float(np.mean([means[f"m{m}"] for m in plus]) - np.mean([means[f"m{m}"] for m in minus]))
+            return diff / overall, plus, minus
+
+        out: list[Finding] = []
+        cog_limit = float(c.get("cog_group_imbalance_warn", 0.20))
+        axes = (
+            ("front_back_diff", ("ön", "arka"), split(0)),
+            ("right_left_diff", ("sağ", "sol"), split(1)),
+        )
+        # Kayma her yöne olabilir: iki eksendeki fark birlikte değerlendirilir, çapraz kaymada iki yön de söylenir
+        shift = float(np.hypot(axes[0][2][0], axes[1][2][0]))
+        sides, details = [], []
+        for key, names, (diff, plus, minus) in axes:
+            metrics[key] = diff
+            if shift > cog_limit and abs(diff) > 0.4 * shift:
+                high, low = names if diff > 0 else names[::-1]
+                sides.append(high)
+                details.append(
+                    f"{high} taraftaki motorlar ({_names(plus if diff > 0 else minus)}) {low} taraftakilerden "
+                    f"%{abs(diff) * 100:.0f} fazla"
+                )
+        yaw_diff, ccw, cw = split(2)
+        metrics["yaw_group_diff"] = yaw_diff
+        if sides:
+            side = " ve ".join(sides)
+            out.append(
+                self.finding(
+                    "MOT_COG_OFFSET",
+                    Severity.WARNING,
+                    f"Ağırlık merkezi {side} tarafa kaymış",
+                    f"Hover'da {'; '.join(details)} çalışıyor (sınır %{cog_limit * 100:.0f}). Bu, ağırlık merkezinin "
+                    f"{side} tarafa kaydığını gösterir.",
+                    "Batarya ve yük konumunu ayarlayarak ağırlık merkezini gövde merkezine getirin; "
+                    "denge noktasını gövdeyi iki parmakla kaldırarak kontrol edin.",
+                    metrics=metrics,
+                    plot_hint=["motors"],
+                )
+            )
+        yaw_limit = float(c.get("yaw_group_imbalance_warn", 0.15))
+        if abs(yaw_diff) > yaw_limit:
+            spin, group = ("saat yönünün tersine (CCW)", ccw) if yaw_diff > 0 else ("saat yönünde (CW)", cw)
+            out.append(
+                self.finding(
+                    "MOT_YAW_IMBALANCE",
+                    Severity.WARNING,
+                    "Yaw (dönüş) dengesizliği",
+                    f"Hover'da {spin} dönen motorlar ({_names(group)}) diğer gruptan %{abs(yaw_diff) * 100:.0f} fazla "
+                    f"çalışıyor (sınır %{yaw_limit * 100:.0f}). Kontrolcü aracın kendi ekseni etrafında dönmesini "
+                    "engellemek için bir dönüş yönündeki motorları sürekli daha fazla çalıştırıyor.",
+                    "Motorların gövdeye tam dik monte edildiğini (eğik motor) kontrol edin; kolların burulmasını, "
+                    "pervane yönlerini ve aynı tip pervane kullanıldığını doğrulayın.",
+                    metrics=metrics,
+                    plot_hint=["motors"],
+                )
+            )
+        return out
+
+
+def _levels(means: pd.Series) -> str:
+    return ", ".join(f"{str(m).upper()}={v:.2f}" for m, v in means.items())
+
+
+def _names(motors: list[int]) -> str:
+    return ", ".join(f"M{m}" for m in motors)
 
 
 def _rate(df: pd.DataFrame) -> float:

@@ -3,6 +3,7 @@
 Kontroller:
 - GPS–tutum dinamik tutarsızlığı: multikopterde yatay ivme ≈ g·tan(eğim). GPS'ten türetilen hız
   değişimi, tutumdan beklenen hız değişimiyle uyuşmuyorsa GPS'e dışarıdan müdahale belirtisidir.
+- GPS konumu ile alıcının Doppler hızı arasında sürekli ayrışma
 - GPS–baro irtifa tutarsızlığı (sistematik ayrışma)
 - Ani uydu sayısı artışı (güçlü sahte sinyal)
 - Fiziksel olarak imkânsız hız/ivme
@@ -17,60 +18,28 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from scipy.ndimage import uniform_filter1d
+from scipy.ndimage import median_filter, uniform_filter1d
 
 from fla.analyzers.base import BaseAnalyzer
 from fla.analyzers.util import (
     airborne_mask,
+    bearing_deg,
     fmt_intervals,
+    fmt_time,
+    gps_local,
+    has_attitude,
+    hold_mask,
     in_intervals,
     interp_to,
+    lean_limit_deg,
+    lean_vector,
+    leaning_against,
     runs,
-    to_local_ne,
     total_duration,
 )
 from fla.models import Finding, FlightLog, Severity
 
 G = 9.80665
-HOLD_MODES = {"LOITER", "POSHOLD", "BRAKE", "GUIDED", "POSCTL", "AUTO_LOITER", "POSITION_SLOW"}
-
-
-def _mode_intervals(log: FlightLog, modes: set[str]) -> list[tuple[float, float]]:
-    ev = [e for e in log.events if e.get("type") == "mode"]
-    out = []
-    for i, e in enumerate(ev):
-        end = ev[i + 1]["t"] if i + 1 < len(ev) else log.duration_s
-        if str(e.get("mode")) in modes:
-            out.append((float(e["t"]), float(end)))
-    return out
-
-
-def gps_local(log: FlightLog, rate: float = 5.0) -> pd.DataFrame | None:
-    """GPS'i düzgün örneklemeli yerel NE (m) + irtifa tablosuna çevirir."""
-    g = log.gps
-    if g is None or not {"lat", "lon"} <= set(g.columns):
-        return None
-    ok = g[["lat", "lon"]].notna().all(axis=1)
-    if "fix_type" in g:
-        ok &= g["fix_type"] >= 3
-    g = g[ok]
-    if len(g) < 20:
-        return None
-    t = g.index.to_numpy(dtype=float)
-    n, e = to_local_ne(
-        g["lat"].to_numpy(), g["lon"].to_numpy(), float(g["lat"].iloc[0]), float(g["lon"].iloc[0])
-    )
-    tt = np.arange(t[0], t[-1], 1.0 / rate)
-    df = pd.DataFrame(
-        {"n": np.interp(tt, t, n), "e": np.interp(tt, t, e)},
-        index=pd.Index(tt, name="t"),
-    )
-    if "alt" in g:
-        df["alt"] = np.interp(tt, t, g["alt"].to_numpy(dtype=float))
-    # kayıt boşluklarını (fix kaybı) işaretle
-    gap = np.interp(tt, t[1:], np.diff(t)) if len(t) > 1 else np.zeros(len(tt))
-    df["gap"] = gap > 2.0
-    return df
 
 
 class GPSSpoofingAnalyzer(BaseAnalyzer):
@@ -90,6 +59,7 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
             return out
         air = airborne_mask(log, loc.index, cfg)
         out += self._dynamics(log, loc, air, c)
+        out += self._pos_vel(loc, air, c)
         out += self._baro(log, loc, air, c)
         out += self._impossible(loc, air, c, log)
         out += self._drift(log, loc, air, c)
@@ -99,19 +69,18 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
     def _dynamics(
         self, log: FlightLog, loc: pd.DataFrame, air: np.ndarray, c: dict[str, Any]
     ) -> list[Finding]:
-        if log.attitude is None or air.sum() < 50 or log.vehicle_type not in ("copter", "unknown"):
+        if (
+            log.attitude is None
+            or not has_attitude(log)
+            or air.sum() < 50
+            or log.vehicle_type not in ("copter", "unknown")
+        ):
             return []
         rate = 5.0
         t = loc.index.to_numpy(dtype=float)
         vn = np.gradient(uniform_filter1d(loc["n"].to_numpy(), 5), 1.0 / rate)
         ve = np.gradient(uniform_filter1d(loc["e"].to_numpy(), 5), 1.0 / rate)
-        roll = np.radians(interp_to(log.attitude["roll"], t))
-        pitch = np.radians(interp_to(log.attitude["pitch"], t))
-        yaw = np.radians(interp_to(log.attitude["yaw"], t))
-        a_fwd = -G * np.tan(np.clip(pitch, -1.2, 1.2))
-        a_right = G * np.tan(np.clip(roll, -1.2, 1.2))
-        an = a_fwd * np.cos(yaw) - a_right * np.sin(yaw)
-        ae = a_fwd * np.sin(yaw) + a_right * np.cos(yaw)
+        an, ae = (G * x for x in lean_vector(log.attitude, t))
         win = int(10.0 * rate)
         if len(t) < 3 * win:
             return []
@@ -167,6 +136,58 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
             )
         ]
 
+    # ------------------------------------------------------------------ GPS konumu–GPS hızı
+    def _pos_vel(self, loc: pd.DataFrame, air: np.ndarray, c: dict[str, Any]) -> list[Finding]:
+        if "vn" not in loc:
+            return []
+        k, win = (
+            5,
+            51,
+        )  # 1 sn'lik farklar, ~10 sn'lik ortanca (tek sıçrama sonucu etkilemez, sürekli kayma kalır)
+        t = loc.index.to_numpy(dtype=float)
+        if len(t) < win + k:
+            return []
+        ok = air & ~loc["gap"].to_numpy()
+        ok = ok[k:] & ok[:-k]
+        rate = []
+        for pos, vel in (("n", "vn"), ("e", "ve")):
+            d = loc[pos].to_numpy() - np.cumsum(loc[vel].to_numpy()) / 5.0
+            rate.append(median_filter(np.where(ok, d[k:] - d[:-k], 0.0), win))
+        drift = np.hypot(*rate)
+        speed = np.hypot(loc["vn"].to_numpy(), loc["ve"].to_numpy())[k:]
+        warn = float(c.get("gps_pos_vel_drift_warn", 0.5))
+        tt = t[k:] - 0.5
+        bad = drift > warn + 0.03 * speed
+        iv = runs(bad, tt, float(c.get("gps_pos_vel_min_duration_s", 8.0)))
+        if not iv:
+            return []
+        m = bad & in_intervals(tt, iv)
+        v, brg = (
+            float(np.median(drift[m])),
+            bearing_deg(np.median(rate[0][m]), np.median(rate[1][m])),
+        )
+        return [
+            self.finding(
+                "SEC_GPS_POS_VEL_DRIFT",
+                Severity.WARNING,
+                "GPS konumu, GPS hızından bağımsız kayıyor",
+                f"GPS konumu, alıcının aynı anda bildirdiği (Doppler) hıza göre {total_duration(iv):.0f} sn boyunca "
+                f"≈{v:.1f} m/s hızla {brg}° yönüne kaydı (toplam ≈{v * total_duration(iv):.0f} m; sınır "
+                f"{warn:.1f} m/s). Aralıklar: {fmt_intervals(iv)}. Sağlam bir alıcıda iki ölçüm birbirini tutar. "
+                f"Otopilot konumu sabit tutmaya çalışırken aracı gerçekte ters yöne sürüklemiş olabilir.",
+                "Aracın gerçek konumunu (video, yer tanığı) logdaki konumla karşılaştırın. Aynı anda uydu sayısı, "
+                "HDOP ve EKF oranlarına bakın; ikinci bir GPS ve aldatma algılayan bir alıcı kullanın.",
+                t_start=iv[0][0],
+                t_end=iv[-1][1],
+                metrics={
+                    "pos_vel_drift_mps": v,
+                    "pos_vel_drift_bearing_deg": brg,
+                    "drift_s": total_duration(iv),
+                },
+                plot_hint=["map", "gps_quality"],
+            )
+        ]
+
     # ------------------------------------------------------------------ GPS–baro
     def _baro(self, log: FlightLog, loc: pd.DataFrame, air: np.ndarray, c: dict[str, Any]) -> list[Finding]:
         if "alt" not in loc or log.baro is None or "alt" not in log.baro or air.sum() < 50:
@@ -213,24 +234,28 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
         ns = g["nsats"].astype(float)
         t = ns.index.to_numpy(dtype=float)
         jump_thr = float(c.get("sat_jump", 5))
-        jumps = [float(x) for x in t[_sat_jump_mask(t, ns.to_numpy(dtype=float), armed, jump_thr)]]
+        # art arda gelen örnekler aynı artışı görür: her artış bir kez sayılır
+        jumps = [a for a, _ in runs(_sat_jump_mask(t, ns.to_numpy(dtype=float), armed, jump_thr), t)]
         if not jumps:
             return []
         hd = ""
         if "hdop" in g:
-            hd = " HDOP aynı anda iyileşti." if g["hdop"].diff().min() < -0.1 else ""
+            around = g["hdop"][(t >= jumps[0] - 2) & (t <= jumps[0] + 2)].dropna()
+            better = len(around) > 1 and around.iloc[0] - around.iloc[-1] > 0.1
+            hd = " HDOP aynı anda iyileşti." if better else ""
         return [
             self.finding(
                 "SEC_SAT_JUMP",
                 Severity.INFO,
                 "Ani uydu sayısı artışı",
-                f"Uçuş sırasında uydu sayısı 1 saniyede {jump_thr:.0f}+ arttı (ilk {jumps[0]:.1f} sn).{hd} "
+                f"Uçuş sırasında uydu sayısı 1 saniyede {jump_thr:.0f}+ arttı (ilk: {fmt_time(jumps[0])}).{hd} "
                 f"Gökyüzü görüşü değişmeden ani artış, güçlü sahte GNSS sinyali yayınlayan bir kaynağa işaret "
                 f"edebilir.",
                 "Aynı anda konum sıçraması veya kayma olup olmadığını kontrol edin; varsa sinyal gücü (C/N0) "
                 "verisini inceleyin.",
-                t_start=jumps[0] - 2,
-                t_end=jumps[-1] + 2,
+                t_start=jumps[0],
+                t_end=jumps[-1] if len(jumps) > 1 else None,
+                context_s=2.0,
                 metrics={"sat_jumps": len(jumps)},
                 plot_hint=["gps_quality"],
             )
@@ -248,6 +273,10 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
         if len(gg) < 10:
             return []
         gps_s = gg["gps_week"].to_numpy(dtype=float) * 604800.0 + gg["gps_ms"].to_numpy(dtype=float) / 1000.0
+        # Bazı alıcılar saati konumdan seyrek günceller (ör. 5 Hz konum, 1 Hz saat): aradaki örneklerde tekrar eden
+        # eski saat, sistem zamanından geri kalmış görünür. Yalnızca saatin ilerlediği örnekler karşılaştırılır.
+        tick = np.append(True, np.diff(gps_s) != 0)
+        gg, gps_s = gg[tick], gps_s[tick]
         offset = gps_s - gg.index.to_numpy(dtype=float)
         step = np.abs(np.diff(offset))
         thr = float(c.get("gps_time_jump_s", 1.0))
@@ -261,11 +290,11 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
                 Severity.WARNING,
                 "GPS zamanında sıçrama",
                 f"GPS zamanı ile sistem zamanı arasındaki fark {len(bad)} kez {thr:.0f} sn'den fazla sıçradı "
-                f"(maks {step.max():.1f} sn, ilk {tj:.1f} sn). Gerçek GNSS zamanı sürekli akar; sıçrama "
+                f"(maks {step.max():.1f} sn; ilk: {fmt_time(tj)}). Gerçek GNSS zamanı sürekli akar; sıçrama "
                 f"zaman aldatması (time spoofing) veya alıcı yeniden başlaması belirtisidir.",
                 "GPS alıcısının yeniden başlayıp başlamadığını (MSG kayıtları) kontrol edin.",
-                t_start=tj - 2,
-                t_end=tj + 2,
+                t_start=tj,
+                context_s=2.0,
                 metrics={"time_jumps": len(bad), "max_time_jump_s": float(step.max())},
                 plot_hint=["gps_quality"],
             )
@@ -303,24 +332,20 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
 
     # ------------------------------------------------------------------ yavaş kayma
     def _drift(self, log: FlightLog, loc: pd.DataFrame, air: np.ndarray, c: dict[str, Any]) -> list[Finding]:
-        hold = _mode_intervals(log, HOLD_MODES)
-        if not hold:
-            return []
         rate = 5.0
         t = loc.index.to_numpy(dtype=float)
-        mask = air & in_intervals(t, hold) & ~loc["gap"].to_numpy()
-        # Pilot çubuk girişi varsa (RC1/RC2 merkezden uzak) hareket meşrudur
-        if log.rcin is not None and {"c1", "c2"} <= set(log.rcin.columns):
-            r1 = interp_to(log.rcin["c1"], t)
-            r2 = interp_to(log.rcin["c2"], t)
-            mask &= (np.abs(r1 - 1500) < 60) & (np.abs(r2 - 1500) < 60)
+        mask = air & hold_mask(log, t) & ~loc["gap"].to_numpy()  # çubuk girişi varsa hareket meşrudur
+        limit = lean_limit_deg(log) if log.vehicle_type != "plane" else None
+        lean = (
+            lean_vector(log.attitude, t) if limit and log.attitude is not None and has_attitude(log) else None
+        )
         win = int(float(c.get("drift_min_duration_s", 10.0)) * rate)
         min_m = float(c.get("drift_min_m", 10.0))
         if mask.sum() < win:
             return []
         n, e = loc["n"].to_numpy(), loc["e"].to_numpy()
         flags = np.zeros(len(t), dtype=bool)
-        best = (0.0, 0.0, 0.0)
+        best: tuple[float, int, float] = (0.0, 0, 0.0)
         for i in range(0, len(t) - win, max(1, win // 4)):
             j = i + win
             if not mask[i:j].all():
@@ -332,9 +357,12 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
             net = math.hypot(dn, de)
             path = float(np.sum(steps)) + 1e-6
             if net > min_m and net / path > 0.8:
+                # eğim sınırında harekete karşı yatıyorsa rüzgârla gerçekten sürükleniyor (ATT_WIND_LIMIT)
+                if lean and limit and leaning_against(lean[0][i:j], lean[1][i:j], limit, dn, de):
+                    continue
                 flags[i:j] = True
                 if net > best[0]:
-                    best = (net, (math.degrees(math.atan2(de, dn)) + 360) % 360, net / (win / rate))
+                    best = (net, bearing_deg(dn, de), net / (win / rate))
         iv = runs(flags, t, 0.0)
         if not iv:
             return []
@@ -348,7 +376,7 @@ class GPSSpoofingAnalyzer(BaseAnalyzer):
                 "SEC_GPS_DRIFT",
                 Severity.WARNING,
                 "Konum tutma modunda sistematik GPS kayması",
-                f"Araç konum tutma modundayken ve pilot çubuk girişi yokken GPS konumu tek yönde (≈{best[1]:.0f}°) "
+                f"Araç konum tutma modundayken ve pilot çubuk girişi yokken GPS konumu tek yönde (≈{best[1]}°) "
                 f"kaydı: 10 sn'de {best[0]:.0f} m (≈{best[2]:.1f} m/s). Toplam {total_duration(iv):.0f} sn. "
                 f"Aralıklar: {fmt_intervals(iv)}.{ekf_note} Yavaş ve düzgün kayma, aracı fark ettirmeden "
                 f"yönlendirmeye çalışan GPS aldatma saldırılarının tipik izidir.",

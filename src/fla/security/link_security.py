@@ -3,16 +3,23 @@
 Uçuş logu paketlerin imzalı olup olmadığını göstermez (bunun için ``fla tlog``). Ancak parametreler
 bağlantının imzalanabilir olup olmadığını söyler:
 
-* ArduPilot: ``SERIALn_PROTOCOL=1`` MAVLink1 demektir; MAVLink1 imzalanamaz.
-* PX4: ``MAV_SIGN_CFG=0`` imzalama kapalı, ``MAV_PROTO_VER=1`` yalnızca MAVLink1.
+* ArduPilot: ``SERIALn_PROTOCOL=1`` MAVLink1 demektir. MAVLink1 imzalanamaz ve imza anahtarı yalnızca MAVLink2
+  portlarına uygulanır.
+* PX4 1.16 ve öncesi: ``MAV_PROTO_VER=1`` yalnızca MAVLink1 demektir (1.17'den beri MAVLink2 görülünce yükseltilir).
+* PX4: ``MAV_SIGN_CFG`` yalnızca 1.18 öncesi geliştirme sürümlerinde vardır. Yayınlanan 1.18'de imzalama
+  parametreyle değil, SD karttaki anahtarla açılır; uçuş logundan görülemez.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fla.analyzers.base import BaseAnalyzer
 from fla.models import Finding, FlightLog, Severity
+
+SIGNING_ARDUPILOT = "Mission Planner → SETUP → Advanced → MAVLink Signing"
+SIGNING_PX4 = "1.18 veya sonrası gerekir; anahtar yer istasyonundan SETUP_SIGNING mesajıyla yüklenir"
 
 
 class LinkSecurityAnalyzer(BaseAnalyzer):
@@ -38,14 +45,19 @@ class LinkSecurityAnalyzer(BaseAnalyzer):
                         "MAVLink imzalama kapalı",
                         "MAV_SIGN_CFG=0: araç imzasız MAVLink komutlarını kabul eder. Telsiz frekansına erişen biri "
                         "araca komut gönderebilir.",
-                        "MAV_SIGN_CFG=1 (USB dışındaki bağlantılarda imza zorunlu) yapın ve GCS'ye anahtar kurun. "
-                        "Telemetri telsizinde şifrelemeyi açın.",
+                        f"MAVLink imzalamayı açın (PX4 {SIGNING_PX4}). Telemetri telsizinde şifrelemeyi açın.",
                         metrics={"MAV_SIGN_CFG": int(sign)},
                     )
                 )
             ver = p.get("MAV_PROTO_VER")
-            if ver is not None and int(ver) == 1:
-                out.append(self._mavlink1(["MAV_PROTO_VER=1"]))
+            if ver is not None and int(ver) == 1 and not _px4_upgrades_link(log):
+                out.append(
+                    self._mavlink1(
+                        ["MAV_PROTO_VER=1"],
+                        "araç gelen komutun yetkili yer istasyonundan geldiğini doğrulayamaz",
+                        f"MAV_PROTO_VER=2 yapın. MAVLink imzalama için PX4 {SIGNING_PX4}.",
+                    )
+                )
         else:
             ports = sorted(
                 k
@@ -56,23 +68,23 @@ class LinkSecurityAnalyzer(BaseAnalyzer):
                 and int(v) == 1
             )
             if ports:
-                out.append(self._mavlink1([f"{k}=1" for k in ports], _ap_lacks_mavlink2(log)))
+                old = _ap_lacks_mavlink2(log)
+                rec = (
+                    "Bu donanım yazılımı MAVLink2 ve imzalamayı desteklemiyor (Copter 3.5, Plane 3.8, Rover 3.2 ve "
+                    "sonrası gerekir): güncelleyin, ardından SERIALn_PROTOCOL=2 yapıp imzalamayı açın."
+                    if old
+                    else f"SERIALn_PROTOCOL=2 yapın ve MAVLink imzalamayı açın ({SIGNING_ARDUPILOT})."
+                )
+                effect = "imzalama açılsa bile bu kanallar korumasız kalır"
+                out.append(self._mavlink1([f"{k}=1" for k in ports], effect, rec, old))
         return out
 
-    def _mavlink1(self, where: list[str], old_firmware: bool = False) -> Finding:
-        rec = (
-            "Bu donanım yazılımı MAVLink2 ve imzalamayı desteklemiyor (Copter 3.5, Plane 3.8, Rover 3.2 ve sonrası "
-            "gerekir): güncelleyin, ardından SERIALn_PROTOCOL=2 yapıp imzalamayı açın."
-            if old_firmware
-            else "Telemetri portlarını MAVLink2'ye alın (ArduPilot: SERIALn_PROTOCOL=2; PX4: MAV_PROTO_VER=2) ve "
-            "MAVLink imzalamayı açın."
-        )
+    def _mavlink1(self, where: list[str], effect: str, rec: str, old_firmware: bool = False) -> Finding:
         return self.finding(
             "SEC_MAVLINK1_LINK",
             Severity.INFO,
             "Telemetri MAVLink1 ile yapılandırılmış",
-            f"{', '.join(where)}: bu bağlantılar MAVLink1 kullanır. MAVLink1 paketleri imzalanamaz; imzalama "
-            "açılsa bile bu kanallar korumasız kalır.",
+            f"{', '.join(where)}: bu bağlantılar MAVLink1 kullanır. MAVLink1 paketleri imzalanamaz; {effect}.",
             rec
             + " Paketlerin gerçekten imzalı olup olmadığını görmek için GCS'nin .tlog kaydını fla tlog ile "
             "denetleyin.",
@@ -80,10 +92,14 @@ class LinkSecurityAnalyzer(BaseAnalyzer):
         )
 
 
+def _px4_upgrades_link(log: FlightLog) -> bool:
+    """MAV_PROTO_VER=1 iken bağlantı MAVLink2 görünce yükseltiliyor mu? (PX4 ≥ 1.17; bilinmiyorsa False)"""
+    m = re.search(r"PX4 v?(\d+)\.(\d+)", log.firmware_version or "")
+    return m is not None and (int(m.group(1)), int(m.group(2))) >= (1, 17)
+
+
 def _ap_lacks_mavlink2(log: FlightLog) -> bool:
     """ArduPilot sürümü MAVLink2'den eski mi? (Copter < 3.5, Plane < 3.8, Rover < 3.2; bilinmiyorsa False)"""
-    import re
-
     m = re.search(r"(Copter|Plane|Rover)\D*?(\d+)\.(\d+)", log.firmware_version or "", re.IGNORECASE)
     if not m:
         return False

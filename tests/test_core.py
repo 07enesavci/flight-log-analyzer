@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import time
 from pathlib import Path
 
 import numpy as np
@@ -10,8 +12,10 @@ import pandas as pd
 import pytest
 
 from fla.analyzers import util
-from fla.config import deep_merge, load_config, section
+from fla.config import deep_merge, load_config, section, unknown_keys
 from fla.models import AnalysisResult, Finding, FlightLog, Severity, compute_score, score_color, score_label
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _f(sev: Severity, cat: str = "health", code: str = "X_Y") -> Finding:
@@ -96,6 +100,61 @@ def test_config_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert load_config()["battery"]["cell_warn"] == 3.7
 
 
+def test_config_names_settings_that_have_no_effect(tmp_path: Path) -> None:
+    """Yanlış yazılan ayar sessizce yok sayılırsa kullanıcı eşiği değiştirdiğini sanır."""
+    user = tmp_path / "u.yaml"
+    user.write_text(
+        "battery: {cell_warn: 3.7, cell_critical_v: 3.1}\n"
+        "batery: {cells: 4}\n"
+        "cell_warn_v: 3.6\n"
+        "zzz: {a: 1}\n"
+        "profiles:\n"
+        "  benim: {vibration: {warm: 20, critical: 50}}\n"
+        "  large: {motors: {hover_throttle_warn: 0.7}}\n",
+        encoding="utf-8",
+    )
+    assert unknown_keys(user) == [
+        ("battery.cell_warn", "battery.cell_warn_v"),
+        ("batery", "battery"),
+        ("cell_warn_v", "battery.cell_warn_v"),
+        ("zzz", None),
+        ("profiles.benim.vibration.warm", "profiles.benim.vibration.warn"),
+    ]
+    assert unknown_keys(None) == [] == unknown_keys(ROOT / "config/thresholds.yaml")
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("battery:\n  cell_warn_v: 3,6", "battery.cell_warn_v.*nokta"),  # ondalık virgül metin olarak okunur
+        ("battery:\n  cell_warn_v:", "battery.cell_warn_v.*sayı"),
+        ("battery:\n  cells: 4S", "battery.cells.*sayı"),
+        ("battery: 3.5", "battery.*alt ayar"),
+        ("security:\n  param_change_whitelist: WPNAV_*", "param_change_whitelist.*liste"),
+        ("ml:\n  model: 3", "ml.model.*metin"),
+        ("profiles:\n  benim:\n    battery: {cell_warn_v: abc}", "profiles.benim.battery.cell_warn_v.*sayı"),
+        ("profiles:\n  benim: 3", "profiles.benim.*alt ayar"),
+    ],
+)
+def test_config_rejects_wrong_types(tmp_path: Path, text: str, message: str) -> None:
+    user = tmp_path / "u.yaml"
+    user.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        load_config(user)
+
+
+def test_config_accepts_valid_values(tmp_path: Path) -> None:
+    user = tmp_path / "u.yaml"
+    user.write_text(
+        "battery: {cells: 6, cell_warn_v: 3}\nml: {model_path: m.joblib}\nesc:\n"
+        "security: {param_change_whitelist: [WPNAV_*]}\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(user)
+    assert cfg["battery"]["cells"] == 6 and cfg["ml"]["model_path"] == "m.joblib"
+    assert cfg["esc"] == load_config()["esc"]  # boş bırakılan bölüm varsayılanları silmez
+
+
 def test_deep_merge_and_section() -> None:
     a = {"x": {"y": 1, "z": 2}, "k": 1}
     b = {"x": {"y": 5}, "n": 3}
@@ -141,6 +200,118 @@ def test_cache_dir_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert cache.cache_dir().name in ("cache", "fla")
 
 
+def test_cache_clear_only_removes_cached_logs(
+    tmp_path: Path, bin_logs: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Linux'ta eğitilmiş modeller önbellekle aynı klasördedir; FLA_CACHE_DIR ise herhangi bir klasör olabilir."""
+    from fla import cache
+    from fla.ml.detect import model_dir
+    from fla.parsers import load_log
+
+    root = tmp_path / "fla"
+    monkeypatch.setenv("FLA_CACHE_DIR", str(root))
+    monkeypatch.delenv("FLA_MODEL_DIR")
+    model_dir().mkdir(parents=True)
+    model = model_dir() / "iforest.joblib"
+    model.write_bytes(b"egitilmis model")
+    (root / "rag").mkdir()
+    (root / "rag" / "abc.npy").write_bytes(b"x")
+    foreign = [root / "notlar.txt", root / "projem" / "veri.csv"]
+    for f in foreign:
+        f.parent.mkdir(exist_ok=True)
+        f.write_text("kullanıcı dosyası", encoding="utf-8")
+    log = bin_logs["normal_hover"]
+    load_log(log)
+    assert cache.load(log) is not None
+
+    assert cache.clear() == 1
+    assert cache.load(log) is None and not (root / "rag" / "abc.npy").exists()
+    assert model.read_bytes() == b"egitilmis model"
+    assert all(f.exists() for f in foreign)
+
+
+def test_cache_drops_the_least_recently_used_logs(
+    tmp_path: Path, bin_logs: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Önbellek sınırsız büyümez: sınır aşılınca en uzun süredir açılmayan log silinir, başka dosyalar kalır."""
+    import os
+    import shutil
+
+    from fla import cache
+    from fla.parsers import load_log
+
+    monkeypatch.setenv("FLA_CACHE_DIR", str(tmp_path / "c"))
+    logs = [Path(shutil.copy(bin_logs["normal_hover"], tmp_path / f"{n}.bin")) for n in "abc"]
+    for i, p in enumerate(logs):
+        os.utime(p, (1_700_000_000 + i, 1_700_000_000 + i))  # ayrı kayıtlar, aynı boyut
+    a, b, c = logs
+    for p in (a, b):
+        load_log(p)
+    one = cache.size_bytes() / 2e6
+    for age, p in ((2000, a), (1000, b)):
+        t = time.time() - age
+        os.utime(cache.cache_dir() / cache.file_key(p), (t, t))
+    own_file = tmp_path / "c" / "modelim.joblib"
+    own_file.write_bytes(b"x")
+    assert cache.load(a) is not None  # yeniden açıldı: artık en eski kullanılan b
+    monkeypatch.setenv("FLA_CACHE_MAX_MB", str(2.5 * one))
+    load_log(c)
+    assert [cache.load(p) is not None for p in logs] == [True, False, True]
+    assert own_file.exists()
+    monkeypatch.setenv("FLA_CACHE_MAX_MB", "0")  # sınırsız
+    load_log(b)
+    assert all(cache.load(p) is not None for p in logs)
+
+
+def test_cache_survives_two_writers(tmp_path: Path, bin_logs: dict[str, Path], monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Aynı logu iki süreç aynı anda önbelleğe yazarsa eksik tablolu kayıt oluşmamalı."""
+    import threading
+
+    from fla import cache
+    from fla.parsers import load_log
+
+    monkeypatch.setenv("FLA_CACHE_DIR", str(tmp_path / "cc"))
+    flight = load_log(bin_logs["normal_hover"], use_cache=False)
+    real = pd.DataFrame.to_parquet
+    first_done, second_started = threading.Event(), threading.Event()
+    second = threading.Thread(target=lambda: cache.save(flight))
+    written = {"first": 0, "second": 0}
+
+    def paused(df: pd.DataFrame, *a: object, **k: object) -> object:
+        who = "second" if threading.current_thread() is second else "first"
+        written[who] += 1
+        if who == "first" and written[who] == 4:  # birinci yarıdayken ikinci yazmaya başlar
+            second.start()
+            assert second_started.wait(20)
+        out = real(df, *a, **k)  # type: ignore[arg-type]
+        if who == "second" and written[who] == 1:  # ikinci, birinci bitene kadar bekler
+            second_started.set()
+            assert first_done.wait(20)
+        return out
+
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", paused)
+    cache.save(flight)
+    first_done.set()
+    second.join(30)
+    cached = cache.load(flight.source_path)
+    assert cached is not None and cached.available_tables() == flight.available_tables()
+    assert len(list((tmp_path / "cc").iterdir())) == 1  # yarım kalmış geçici klasör yok
+
+
+def test_cache_with_missing_table_is_discarded(
+    tmp_path: Path, bin_logs: dict[str, Path], monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    from fla.parsers import load_log
+
+    monkeypatch.setenv("FLA_CACHE_DIR", str(tmp_path / "cc"))
+    log = bin_logs["normal_hover"]
+    load_log(log)
+    (entry,) = (tmp_path / "cc").iterdir()
+    (entry / "battery.parquet").unlink()
+    again = load_log(log)
+    assert not again.meta.get("from_cache") and again.battery is not None
+
+
 # ---------------------------------------------------------------------- yardımcılar
 def test_runs_and_intervals() -> None:
     t = np.arange(10, dtype=float)
@@ -157,6 +328,10 @@ def test_fmt_helpers() -> None:
     assert util.fmt_time(None) == "-" and util.fmt_time(float("nan")) == "-"
     assert util.fmt_time(75.25) == "01:15.2" or util.fmt_time(75.25) == "01:15.3"
     assert util.fmt_time(-3) == "00:00.0"
+    assert util.fmt_time(59.97) == "01:00.0" and util.fmt_time(119.96) == "02:00.0"
+    assert util.fmt_span(75.24, 80.0) == "01:15.2–01:20.0"
+    assert util.fmt_span(75.24) == util.fmt_span(75.24, 75.24) == "01:15.2"
+    assert util.fmt_intervals([(9.0, 9.0), (12, 13)]) == "00:09.0, 00:12.0–00:13.0"
     assert "(+1 aralık)" in util.fmt_intervals([(0, 1), (2, 3), (4, 5), (6, 7)])
 
 
@@ -196,6 +371,44 @@ def test_flight_phases(bin_logs: dict[str, Path]) -> None:
     assert util.airborne_part(None, f) is None
 
 
+def _alt_log(alt: list[float], events: list[dict[str, object]], dt: float = 1.0) -> FlightLog:
+    t = np.arange(len(alt)) * dt
+    log = FlightLog("x.bin", "ardupilot", "copter", duration_s=float(t[-1]))
+    log.ctun = pd.DataFrame({"alt": alt}, index=t)
+    log.events = events  # type: ignore[assignment]
+    return log
+
+
+def test_airborne_ignores_altitude_offset_on_ground() -> None:
+    """CTUN.Alt yerde 0 olmayabilir (EKF/baro ofseti). İniş algılayıcı kayıtları varsa yerde/havada kararı onundur."""
+    alt = [1.9] * 30 + [10.0] * 40 + [1.6] * 30
+    log = _alt_log(alt, [
+        {"t": 0.0, "type": "arm"},
+        {"t": 30.0, "type": "event", "name": "NOT_LANDED"},
+        {"t": 71.0, "type": "event", "name": "LAND_COMPLETE"},
+        {"t": 95.0, "type": "disarm"},
+    ])  # fmt: skip
+    assert util.airborne_intervals(log) == [(30.0, 71.0)]
+
+
+def test_airborne_when_log_starts_in_flight() -> None:
+    """Log havadayken başlarsa ilk kayıt LAND_COMPLETE olur; öncesi uçuş sayılmalı."""
+    log = _alt_log([20.0] * 50 + [0.1] * 20, [
+        {"t": 50.0, "type": "event", "name": "LAND_COMPLETE"},
+        {"t": 55.0, "type": "disarm"},
+    ])  # fmt: skip
+    ((a, b),) = util.airborne_intervals(log)
+    assert a == 0.0 and 48.0 <= b <= 50.0
+
+
+def test_airborne_from_altitude_without_land_detector() -> None:
+    log = _alt_log(
+        [0.0] * 10 + [5.0] * 20 + [0.0] * 10, [{"t": 0.0, "type": "arm"}, {"t": 39.0, "type": "disarm"}]
+    )
+    ((a, b),) = util.airborne_intervals(log)
+    assert 8.0 <= a <= 12.0 and 27.0 <= b <= 31.0
+
+
 # ---------------------------------------------------------------------- özet ve anlatım
 def test_summary_and_narrative(analyzed) -> None:  # type: ignore[no-untyped-def]
     from fla.narrative import build_narrative, narrative_text
@@ -213,6 +426,49 @@ def test_summary_and_narrative(analyzed) -> None:  # type: ignore[no-untyped-def
     assert not clean["issues"]
 
 
+def test_narrative_counts_match_the_score_card() -> None:
+    """Skor kartı bütün bulguları sayar; özet, skora katılmayanları ayrıca söylemeli."""
+    from fla.narrative import build_narrative
+
+    def text(*kinds: tuple[str, Severity]) -> str:
+        fs = [Finding("a", f"X{i}", sev, "t", "d", "r", category=cat) for i, (cat, sev) in enumerate(kinds)]
+        log = FlightLog("x.bin", "ardupilot", "copter")
+        return str(build_narrative(AnalysisResult(log=log, findings=fs, score=50, summary={}))["general"])
+
+    warn, crit, info = Severity.WARNING, Severity.CRITICAL, Severity.INFO
+    mixed = text(("health", crit), ("health", warn), ("security", warn), ("security", crit), ("anomaly", warn),
+                 ("anomaly", info))  # fmt: skip
+    assert "1 kritik ve 1 uyarı seviyesinde sağlık bulgusu var." in mixed
+    assert "Skora katılmayan 2 güvenlik ve 1 ML bulgusu da var." in mixed
+    clean = text(("security", warn))
+    assert "Sağlık kontrollerinde uyarı veya kritik sorun bulunmadı." in clean
+    assert "Skora katılmayan 1 güvenlik bulgusu var." in clean
+    assert "Skora katılmayan" not in text(("health", warn), ("security", info))
+
+
+@pytest.mark.parametrize("vehicle", ["copter", "plane", "rover", "sub", "blimp"])
+def test_narrative_names_the_vehicle(vehicle: str) -> None:
+    from fla.narrative import build_narrative
+
+    log = FlightLog("x.bin", "ardupilot", vehicle)
+    text = build_narrative(AnalysisResult(log=log, findings=[], score=100, summary={}))["general"]
+    assert not text.startswith("ArduPilot araç")
+
+
+def test_timeline_and_flight_count_use_the_same_limits() -> None:
+    """Kullanıcının irtifa eşiği özet sayısına da zaman çizelgesine de uygulanmalı."""
+    from fla.summary import flight_summary
+
+    t = np.arange(0, 60, 0.1)
+    log = FlightLog("x.bin", "ardupilot", "copter", duration_s=60.0)
+    log.baro = pd.DataFrame({"alt": np.where((t > 10) & (t < 40), 4.0, 0.0)}, index=t)
+    log.events = [{"t": 1.0, "type": "arm"}, {"t": 50.0, "type": "disarm"}]
+    for limit, flights in ((1.0, 1), (5.0, 0)):
+        s = flight_summary(log, {"flight": {"airborne_alt_m": limit}})
+        assert s["flights"] == flights
+        assert sum(e["type"] == "takeoff" for e in s["timeline"]) == flights
+
+
 def test_security_assessment_levels() -> None:
     from fla.security import assess
 
@@ -220,3 +476,72 @@ def test_security_assessment_levels() -> None:
     assert assess([_f(Severity.WARNING, "security")])["risk_level"] == "Orta"
     assert assess([_f(Severity.CRITICAL, "security")])["risk_level"] == "Yüksek"
     assert assess([_f(Severity.CRITICAL, "health")])["risk_level"] == "Düşük"
+
+
+def test_every_threshold_has_an_effect() -> None:
+    """thresholds.yaml'da duran ama hiçbir yerde okunmayan ayar kullanıcıyı yanıltır."""
+    import re
+
+    import fla
+
+    root = Path(fla.__file__).parent
+    code = "\n".join(p.read_text(encoding="utf-8") for p in root.rglob("*.py"))
+
+    def leaves(d: dict, prefix: str = "") -> list[tuple[str, str]]:  # type: ignore[type-arg]
+        out: list[tuple[str, str]] = []
+        for k, v in d.items():
+            out += leaves(v, f"{prefix}{k}.") if isinstance(v, dict) else [(f"{prefix}{k}", str(k))]
+        return out
+
+    cfg = {k: v for k, v in load_config().items() if k != "profiles"}
+    unused = [full for full, key in leaves(cfg) if not re.search(rf"[\"']{re.escape(key)}[\"']", code)]
+    assert unused == []
+
+
+def test_packaged_thresholds_match_the_repo_copy() -> None:
+    assert (ROOT / "config/thresholds.yaml").read_text(encoding="utf-8") == (
+        ROOT / "src/fla/data/thresholds.yaml"
+    ).read_text(encoding="utf-8")
+
+
+def _finding_codes(*folders: str) -> set[str]:
+    """Kaynak koddaki bulgu kodları (aynı önekli otopilot parametreleri ve kod önekleri hariç)."""
+    text = "\n".join(
+        p.read_text(encoding="utf-8") for d in folders for p in (ROOT / "src/fla" / d).glob("*.py")
+    )
+    prefixes = "VIB|BAT|MOT|ESC|GPS|MAG|SENSOR|ATT|EKF|PWR|EVT|PLANE|SEC|ML|SWARM"
+    found = set(re.findall(rf"""["']((?:{prefixes})_[A-Z0-9_]+)["']""", text))
+    return found - {"BAT_N_CELLS", "EKF_PRIMARY", "MOT_THST_HOVER", "VIB_HIGH"}
+
+
+def test_every_finding_code_is_documented() -> None:
+    doc = (ROOT / "docs/analizler.md").read_text(encoding="utf-8")
+    assert {c for c in _finding_codes("analyzers", "security", "ml", "swarm") if c not in doc} == set()
+
+
+def test_every_live_alert_is_documented() -> None:
+    code = (ROOT / "src/fla/live.py").read_text(encoding="utf-8")
+    table = (ROOT / "docs/kullanim.md").read_text(encoding="utf-8")
+    alerts = {c.rstrip("_") for c in re.findall(r"""["'](LIVE_[A-Z_]+)""", code)}
+    assert {a for a in alerts if a not in table} == set()
+
+
+def test_every_finding_code_has_a_knowledge_note() -> None:
+    """Bir log analizinde çıkabilecek her bulgunun, dil modeline verilen notlarda karşılığı olmalı."""
+    from fla.llm.rag import load_chunks
+
+    known = {code for c in load_chunks() for code in c.codes}
+    assert _finding_codes("analyzers", "security", "ml") - known == set()
+
+
+def test_consumption_is_reported_only_when_the_counter_moves() -> None:
+    """Akım sensörü yoksa otopilot tüketimi hep 0 yazar; bu bir ölçüm değildir."""
+    from fla.models import FlightLog
+    from fla.summary import flight_summary
+
+    t = pd.Index(np.arange(0, 60, 0.5), name="t")
+    log = FlightLog("x", "ardupilot", "copter")
+    log.battery = pd.DataFrame({"voltage": 15.0, "consumed_mah": 0.0}, index=t)
+    assert "consumed_mah" not in flight_summary(log)
+    log.battery["consumed_mah"] = np.linspace(100.0, 400.0, len(t))
+    assert flight_summary(log)["consumed_mah"] == 300.0

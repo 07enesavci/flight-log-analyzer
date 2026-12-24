@@ -18,6 +18,7 @@ from fla.analyzers.util import (
     peak_in_spectrum,
     runs,
     sample_rate,
+    vibration_limits,
 )
 from fla.models import Finding, FlightLog, Severity
 
@@ -66,12 +67,7 @@ class VibrationAnalyzer(BaseAnalyzer):
 
     def analyze(self, log: FlightLog, cfg: dict[str, Any]) -> list[Finding]:
         c = self.section(cfg, "vibration")
-        if log.autopilot == "px4":
-            # PX4'te metrik, filtrelenmiş sensor_combined ivmesinden türetilir: ArduPilot VIBE'dan düşük çıkar.
-            # Eşikler Flight Review'daki etiketli uçuşlardan seçildi (sağlıklı uçuşlarda p95 ≤ ~8 m/s²).
-            warn, crit = float(c.get("px4_warn", 10.0)), float(c.get("px4_critical", 20.0))
-        else:
-            warn, crit = float(c.get("warn", 30.0)), float(c.get("critical", 60.0))
+        warn, crit = vibration_limits(log.autopilot, cfg)
         frac_min = float(c.get("sustained_fraction", 0.05))
         vib = airborne_part(log.vibration, log, cfg)
         assert vib is not None
@@ -100,16 +96,17 @@ class VibrationAnalyzer(BaseAnalyzer):
                 sev = Severity.WARNING
             if sev is None:
                 continue
-            thr = crit if sev is Severity.CRITICAL else warn
             iv = runs(vib[col].to_numpy() > warn, t, 0.5)
+            over = f", %{st['frac_crit'] * 100:.0f} kadarı kritik" if sev is Severity.CRITICAL else ""
             out.append(
                 self.finding(
                     f"VIB_HIGH_{ax.upper()}",
                     sev,
                     f"{AXIS_TR[ax]} ekseninde yüksek titreşim",
                     f"{ax.upper()} ekseni titreşimi: ortalama {st['mean']:.1f}, %95'lik {st['p95']:.1f}, "
-                    f"maks {st['max']:.1f} m/s². Uçuşun %{st['frac_warn'] * 100:.0f}'i {warn:.0f} m/s² "
-                    f"eşiğinin üstünde (sınır {thr:.0f} m/s²). Yüksek titreşim konum/irtifa tutmayı bozar, "
+                    f"maks {st['max']:.1f} m/s² (uyarı sınırı {warn:.0f}, kritik sınır {crit:.0f}). Uçuşun "
+                    f"%{st['frac_warn'] * 100:.0f} kadarı uyarı{over} sınırının üstünde. Yüksek titreşim "
+                    f"konum/irtifa tutmayı bozar, "
                     f"EKF'in ivmeölçere güvenini azaltır ve ciddi durumda aracın tırmanıp kontrolden çıkmasına "
                     f"yol açabilir. Aralıklar: {fmt_intervals(iv)}.",
                     REC_VIB,
@@ -139,7 +136,7 @@ class VibrationAnalyzer(BaseAnalyzer):
                 clip_detail.append(f"IMU{col[-1]}: {inc:.0f}")
                 tt = float(s.index[np.argmax(s.to_numpy() > s.min())])
                 first_clip_t = tt if first_clip_t is None else min(first_clip_t, tt)
-        crit_inc = float(c.get("clip_increase_critical", 1))
+        crit_inc = float(c.get("clip_increase_critical", 100))
         warn_inc = float(c.get("clip_increase_warn", 1))
         if clip_total >= min(crit_inc, warn_inc):
             sev = Severity.CRITICAL if clip_total >= crit_inc else Severity.WARNING
@@ -151,7 +148,8 @@ class VibrationAnalyzer(BaseAnalyzer):
                     f"Uçuş boyunca ivmeölçer kırpılma (clip) sayacı arttı: toplam {clip_total:.0f} "
                     f"({', '.join(clip_detail)}). Clip, titreşimin sensörün ölçüm sınırını (±16 g) aştığı "
                     f"anlamına gelir; bu anlarda ivme verisi yanlıştır ve konum kestirimi bozulur.",
-                    "Clip sayısı sıfır olmalıdır. " + REC_VIB,
+                    "Clip sayısı sıfır olmalıdır; sert inişteki birkaç kırpma olağandır, uçuş boyunca süren artış "
+                    "ciddi titreşim demektir. " + REC_VIB,
                     t_start=first_clip_t,
                     metrics={"clip_increase": clip_total},
                     plot_hint=["vibration"],

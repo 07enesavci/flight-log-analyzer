@@ -7,7 +7,15 @@ from typing import Any
 import numpy as np
 
 from fla.analyzers.base import BaseAnalyzer
-from fla.analyzers.util import fmt_intervals, haversine_m, in_intervals, runs, total_duration
+from fla.analyzers.util import (
+    airborne_intervals,
+    fmt_intervals,
+    fmt_time,
+    haversine_m,
+    in_intervals,
+    runs,
+    total_duration,
+)
 from fla.models import Finding, FlightLog, Severity
 
 REC_GPS = (
@@ -38,16 +46,30 @@ class GPSAnalyzer(BaseAnalyzer):
         has_fix = g["fix_type"].to_numpy() >= min_fix if "fix_type" in g else np.ones(len(g), dtype=bool)
 
         # ---------------------------------------------------------------- fix kaybı
+        if not has_fix.any() and airborne_intervals(log, cfg):
+            out.append(
+                self.finding(
+                    "GPS_NO_FIX",
+                    Severity.WARNING,
+                    "Uçuş boyunca GPS 3D fix yok",
+                    f"GPS bağlı ama arm'lı süre boyunca hiç 3D fix alınamadı (en iyi fix tipi "
+                    f"{int(g['fix_type'].max())}). Konum tutan modlar ve RTL (GPS'e dayanıyorsa) çalışamaz.",
+                    REC_GPS + " Kapalı alanda uçuyorsanız bu beklenen bir durumdur.",
+                    metrics={"best_fix_type": float(g["fix_type"].max())},
+                    plot_hint=["gps_quality"],
+                )
+            )
         if "fix_type" in g and has_fix.any():
             first_fix = int(np.argmax(has_fix))
             lost = (~has_fix) & (np.arange(len(g)) > first_fix)
             iv = runs(lost, t, 0.0)
             if iv:
                 worst = int(g["fix_type"].to_numpy()[lost].min())
+                longest = max(b - a for a, b in iv)
                 out.append(
                     self.finding(
                         "GPS_FIX_LOST",
-                        Severity.CRITICAL,
+                        Severity.CRITICAL if longest >= min_dur else Severity.WARNING,
                         "GPS 3D fix kaybı",
                         f"Arm'lı iken GPS fix'i {len(iv)} kez 3D'nin altına düştü (en kötü fix tipi {worst}); "
                         f"toplam {total_duration(iv):.1f} sn. Aralıklar: {fmt_intervals(iv)}. Fix kaybında "
@@ -70,7 +92,7 @@ class GPSAnalyzer(BaseAnalyzer):
                         "GPS_LOW_SATS",
                         Severity.WARNING,
                         "Düşük uydu sayısı",
-                        f"Uydu sayısı {total_duration(iv):.0f} sn boyunca {c.get('min_sats_warn', 6)}'nın "
+                        f"Uydu sayısı {total_duration(iv):.0f} sn boyunca {c.get('min_sats_warn', 6)} sınırının "
                         f"altında kaldı (min {int(g['nsats'].min())}). Aralıklar: {fmt_intervals(iv)}.",
                         REC_GPS,
                         t_start=iv[0][0],
@@ -132,10 +154,11 @@ class GPSAnalyzer(BaseAnalyzer):
                             "GPS konum sıçraması (glitch)",
                             f"{len(idx)} kez ardışık GPS noktaları arasında fiziksel olarak imkânsız hız "
                             f"görüldü (maks {spd[idx].max():.0f} m/s, sıçrama {d[idx].max():.0f} m). İlk "
-                            f"sıçrama {tj[0]:.1f} sn. Glitch anında araç yanlış konuma doğru hareket edebilir.",
+                            f"sıçrama: {fmt_time(tj[0])}. Glitch anında araç yanlış konuma doğru hareket edebilir.",
                             REC_GPS + " İkinci bir GPS (GPS_AUTO_SWITCH / blending) güvenilirliği artırır.",
-                            t_start=float(tj[0]) - 0.5,
-                            t_end=float(tj[-1]) + 0.5,
+                            t_start=float(tj[0]),
+                            t_end=float(tj[-1]) if len(tj) > 1 else None,
+                            context_s=0.5,  # sıçramadan önceki nokta da haritada görünsün
                             metrics={
                                 "jump_count": len(idx),
                                 "max_jump_m": float(d[idx].max()),
