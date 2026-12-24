@@ -1,0 +1,1761 @@
+
+<!doctype html>
+<html lang="tr" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="İHA uçuş loglarını (ArduPilot, PX4) otomatik analiz eden açık kaynak araç">
+      
+      
+      
+      
+        <link rel="prev" href="../kullanim/">
+      
+      
+        <link rel="next" href="../ubuntu_dogrulama/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Analizler - flight-log-analyzer</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#analizler" class="md-skip">
+          Ana içeriğe geç
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Başlık">
+    <a href=".." title="flight-log-analyzer" class="md-header__button md-logo" aria-label="flight-log-analyzer" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            flight-log-analyzer
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Analizler
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Koyu tema"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Koyu tema" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Açık tema"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Açık tema" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Ara" placeholder="Ara" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Ara">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Temizle" aria-label="Temizle" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Arama başlatılıyor
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/07enesavci/flight-log-analyzer" title="Depoya git" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigasyon" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="flight-log-analyzer" class="md-nav__button md-logo" aria-label="flight-log-analyzer" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    flight-log-analyzer
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/07enesavci/flight-log-analyzer" title="Depoya git" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ana sayfa
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kurulum/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kurulum
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kullanim/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kullanım
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Analizler
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Analizler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="İçindekiler">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      İçindekiler
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#titresim-vibration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Titreşim (vibration)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#batarya-battery" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Batarya (battery)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#motorlar-motors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Motorlar (motors)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#esc-telemetrisi-esc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ESC telemetrisi (esc)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gps-gps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GPS (gps)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pusula-compass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pusula (compass)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tutum-pid-attitude" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tutum / PID (attitude)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sensor-saglg-sensors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sensör sağlığı (sensors)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ekf-ekf" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        EKF (ekf)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#guc-power" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Güç (power)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#olaylar-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Olaylar (events)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sabit-kanat-plane" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sabit kanat (plane)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#guvenlik-degerlendirmesi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Güvenlik değerlendirmesi
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Güvenlik değerlendirmesi">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#gps-aldatma-gps_spoofing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GPS aldatma (gps_spoofing)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#komut-denetimi-command_audit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Komut denetimi (command_audit)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#mod-degisiklikleri-mode_changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Mod değişiklikleri (mode_changes)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#baglant-yaplandrmas-link_security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bağlantı yapılandırması (link_security)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#telemetri-logu-denetimi-fla-tlog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Telemetri logu denetimi (fla tlog)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ml-anomali-tespiti-ml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ML anomali tespiti (--ml)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#suru-fla-swarm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sürü (fla swarm)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ubuntu_dogrulama/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SITL ve Ollama (Ubuntu)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../katki/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Katkı
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="İçindekiler">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      İçindekiler
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#titresim-vibration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Titreşim (vibration)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#batarya-battery" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Batarya (battery)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#motorlar-motors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Motorlar (motors)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#esc-telemetrisi-esc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ESC telemetrisi (esc)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gps-gps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GPS (gps)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pusula-compass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pusula (compass)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tutum-pid-attitude" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tutum / PID (attitude)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sensor-saglg-sensors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sensör sağlığı (sensors)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ekf-ekf" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        EKF (ekf)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#guc-power" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Güç (power)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#olaylar-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Olaylar (events)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sabit-kanat-plane" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sabit kanat (plane)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#guvenlik-degerlendirmesi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Güvenlik değerlendirmesi
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Güvenlik değerlendirmesi">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#gps-aldatma-gps_spoofing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GPS aldatma (gps_spoofing)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#komut-denetimi-command_audit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Komut denetimi (command_audit)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#mod-degisiklikleri-mode_changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Mod değişiklikleri (mode_changes)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#baglant-yaplandrmas-link_security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bağlantı yapılandırması (link_security)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#telemetri-logu-denetimi-fla-tlog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Telemetri logu denetimi (fla tlog)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ml-anomali-tespiti-ml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ML anomali tespiti (--ml)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#suru-fla-swarm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sürü (fla swarm)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="analizler">Analizler<a class="headerlink" href="#analizler" title="Permanent link">&para;</a></h1>
+<p>Bu belge her kontrolün <strong>ne yaptığını</strong>, <strong>hangi veriyi kullandığını</strong>, <strong>eşiğini</strong> ve <strong>neden önemli olduğunu</strong> anlatır. Eşikler <code>thresholds.yaml</code> içindedir (<code>fla config init</code> ile kopyalayıp değiştirebilirsiniz). Parantez içindeki anahtarlar o dosyadaki adlardır.</p>
+<p>Seviyeler:</p>
+<ul>
+<li><strong>Kritik</strong>: uçuş güvenliğini doğrudan tehdit eder. Skordan −20.</li>
+<li><strong>Uyarı</strong>: düzeltilmesi gereken sorun. Skordan −7.</li>
+<li><strong>Bilgi</strong>: bilgilendirme, skoru etkilemez.</li>
+</ul>
+<p>Çoğu kontrol yalnızca <strong>havada geçen süreye</strong> bakar (arm'lı ve otopilotun iniş algılayıcısına göre yerde değil; bu kayıt yoksa kalkışa göre <code>flight.airborne_alt_m</code> = 1 m üstü, irtifa da yoksa gaz &gt; <code>flight.airborne_throttle</code>). Rover'da arm'lı süre kullanılır. Çok motorluda gaz en az 5 sn (<code>flight.idle_min_s</code>) %5'in (<code>flight.idle_throttle</code>) altında kalırsa ve araç yerdeyse, otopilot inişi algılamamış olsa da (güçlü titreşimde olur) o süre havada sayılmaz. Böylece yerdeki gürültü yanlış alarm üretmez. Gereken veri logda yoksa modül atlanır ve raporun "Atlanan modüller" kısmında nedeni yazılır.</p>
+<p><strong>Araç tipi:</strong> motor dengesi/hover kontrolleri yalnızca multikopterde çalışır. Tutum kontrolü rover'da çalışmaz. Uçakta yatış sınırı <code>ROLL_LIMIT_DEG</code> / <code>LIM_ROLL_CD</code> parametresinin 1.5 katıdır (en az 90°). Varsayılan ML modeli yalnızca multikopter uçuşlarıyla eğitildiği için uçak ve rover loglarında atlanır; bu araçlar için <code>fla ml train</code> ile kendi modelinizi eğitin.</p>
+<hr />
+<h2 id="titresim-vibration">Titreşim (<code>vibration</code>)<a class="headerlink" href="#titresim-vibration" title="Permanent link">&para;</a></h2>
+<p><strong>Veri:</strong> ArduPilot <code>VIBE</code> (VibeX/Y/Z, Clip0-2). PX4'te ham ivmeölçerden (<code>sensor_combined</code>) 5 Hz yüksek geçiren filtre ve kayan RMS ile eşdeğer metrik hesaplanır. FFT için <code>IMU</code> (ham ivme) veya ArduPilot toplu örnekleme (<code>ISBH/ISBD</code>) kullanılır.</p>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>VIB_HIGH_X/Y/Z</code></td>
+<td>Uyarı / Kritik</td>
+<td>Eksen titreşimi uçuşun en az %5'inde (<code>sustained_fraction</code>) 30 m/s² (<code>warn</code>) / 60 m/s² (<code>critical</code>) üstünde. PX4'te 10 / 20 m/s² (<code>px4_warn</code>, <code>px4_critical</code>): metrik filtrelenmiş <code>sensor_combined</code>'dan türetildiği için daha düşük ölçeklidir; değerler Flight Review'daki etiketli uçuşlardan seçildi</td>
+</tr>
+<tr>
+<td><code>VIB_CLIPPING</code></td>
+<td>Uyarı / Kritik</td>
+<td>Clip sayacı uçuşta arttı: ivmeölçer ±16 g sınırına ulaştı, ivme verisi kesildi. Artış ≥ 100 ise (<code>clip_increase_critical</code>) kritik</td>
+</tr>
+<tr>
+<td><code>VIB_Z_DOMINANT</code></td>
+<td>Bilgi</td>
+<td>Z ortalaması X/Y'nin 1.6 katı (<code>z_dominance_ratio</code>) ve ≥15 m/s²: pervane dengesizliği veya sert montaj belirtisi</td>
+</tr>
+<tr>
+<td><code>VIB_FFT_PEAK</code></td>
+<td>Bilgi / Uyarı</td>
+<td>20 Hz üstünde (<code>fft_min_freq_hz</code>) medyanın 6 katından (<code>fft_min_peak_ratio</code>) güçlü tepe. Harmonik notch parametre önerisi (<code>INS_HNTCH_*</code>) verilir. ESC RPM telemetrisi varsa tepenin motor dönüşünün kaçıncı harmoniği olduğu bulunur: örtüşürse RPM tabanlı notch (<code>INS_HNTCH_MODE=3</code>, PX4: <code>IMU_GYRO_DNF_EN</code>), örtüşmezse gövde rezonansı ve sabit notch önerilir</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Neden önemli:</strong> Yüksek titreşim EKF'in ivmeölçere güvenini bozar. Araç irtifa tutamaz, aşırı durumda tırmanarak kontrolden çıkabilir.</p>
+<h2 id="batarya-battery">Batarya (<code>battery</code>)<a class="headerlink" href="#batarya-battery" title="Permanent link">&para;</a></h2>
+<p><strong>Veri:</strong> <code>BAT</code> / <code>CURR</code> (ArduPilot), <code>battery_status</code> (PX4). Hücre sayısı sırasıyla şuradan alınır: <code>battery.cells</code> ayarı, PX4 <code>BAT1_N_CELLS</code>, ArduPilot failsafe voltajı (<code>BATT_LOW_VOLT</code>, <code>BATT_CRT_VOLT</code>), başlangıç voltajı (<code>cell_full_v</code> = 4.2 V/hücre). Ölçülen voltajla bağdaşmayan sayı ve <code>BATT_LOW_VOLT</code>'un ayarlanmamış varsayılanı (10.5 V) kullanılmaz.</p>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>BAT_LOW_CELL</code></td>
+<td>Uyarı / Kritik</td>
+<td>Yük altında hücre başı voltaj 2 sn boyunca (<code>low_cell_window_s</code>) &lt; 3.5 V (<code>cell_warn_v</code>) / &lt; 3.3 V (<code>cell_critical_v</code>). Kısa çökmeler <code>BAT_SAG</code> olarak raporlanır. Li-ion için <code>--profile liion</code></td>
+</tr>
+<tr>
+<td><code>BAT_SAG</code></td>
+<td>Uyarı</td>
+<td>1 sn'lik akım ve voltaj değişimlerinden iç direnç tahmin edilir. Yüksek akımda (%99'luk) beklenen düşüş hücre başı 0.25 V'u (<code>sag_drop_v_per_cell</code>) aşarsa bulgu verilir: yaşlı/soğuk batarya</td>
+</tr>
+<tr>
+<td><code>BAT_SENSOR_NOISE</code></td>
+<td>Uyarı</td>
+<td>Voltaj örnekten örneğe rastgele değişiyor (ardışık farkların medyanı &gt; %8, <code>voltage_noise_max</code>): voltaj girişi boşta. Bu durumda diğer batarya kontrolleri yapılmaz</td>
+</tr>
+<tr>
+<td><code>BAT_VOLTAGE_INVALID</code></td>
+<td>Bilgi</td>
+<td>Uçuşta ortanca hücre voltajı &lt; 2.0 V (<code>cell_impossible_v</code>): bu voltajla uçulamaz, ölçüm yanlıştır (giriş bağlı veya kalibre değil). Bu durumda diğer batarya kontrolleri yapılmaz</td>
+</tr>
+<tr>
+<td><code>BAT_NO_CURRENT</code></td>
+<td>Bilgi</td>
+<td>Uçuşun %95'inde akım ≤ 0.5 A (<code>current_zero_eps_a</code>) veya otopilot akımı hiç ölçmüyor (yalnızca voltaj): akım sensörü yok ya da yapılandırılmamış; mAh ve kalan süre hesaplanamaz</td>
+</tr>
+<tr>
+<td><code>BAT_CONSUMPTION</code></td>
+<td>Bilgi</td>
+<td>Havadaki ortalama akım ve mAh/dk. Kapasite parametresi varsa ve havada ≥ 30 sn geçtiyse (<code>endurance_min_flight_s</code>) kapasitenin %80'ine göre tahmini uçuş süresi</td>
+</tr>
+<tr>
+<td><code>BAT_HOT</code></td>
+<td>Uyarı</td>
+<td>Batarya sıcaklığı &gt; 60 °C (<code>temp_warn_c</code>)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="motorlar-motors">Motorlar (<code>motors</code>)<a class="headerlink" href="#motorlar-motors" title="Permanent link">&para;</a></h2>
+<p><strong>Veri:</strong> <code>RCOU</code> (motor kanalları <code>SERVOn_FUNCTION</code> → <code>FRAME_CLASS</code> → sezgisel sırasıyla belirlenir), PX4 <code>actuator_motors</code> (yoksa <code>actuator_outputs</code>; motor sayısı <code>CA_ROTOR_COUNT</code> veya <code>MAV_TYPE</code>). Değerlendirme <strong>hover</strong> anlarında yapılır (|dikey hız| &lt; 0.5 m/s, eğim &lt; 15°, ≥3 sn).</p>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>MOT_IMBALANCE</code></td>
+<td>Uyarı / Kritik</td>
+<td>Diğer motorlar birbirine yakınken tek bir motor hover'da ortalamadan %10 (<code>hover_imbalance_warn</code>) / %20 fazla çalışıyor: o motor/ESC/pervane zayıf. Altı ve sekiz motorda, tek motora bağlanamayan %20'den büyük fark da uyarı verir</td>
+</tr>
+<tr>
+<td><code>MOT_COG_OFFSET</code></td>
+<td>Uyarı</td>
+<td>Dört motorda ön-arka ve sağ-sol motor grupları arasındaki fark birlikte %20'yi (<code>cog_group_imbalance_warn</code>) aşıyor: ağırlık merkezi yüksek çalışan tarafa kaymış</td>
+</tr>
+<tr>
+<td><code>MOT_YAW_IMBALANCE</code></td>
+<td>Uyarı</td>
+<td>CW ve CCW motor grupları arasında %15 (<code>yaw_group_imbalance_warn</code>) fark: eğik motor veya yanlış pervane. Sağlıklı gerçek uçuşlarda bu fark medyan %8'dir</td>
+</tr>
+<tr>
+<td><code>MOT_SATURATION</code></td>
+<td>Uyarı / Kritik</td>
+<td>Uçuşun %2'sinden / %10'undan fazlasında bir motor maks PWM'e 50 µs'den yakın: kontrol payı kalmamış</td>
+</tr>
+<tr>
+<td><code>MOT_HOVER_THROTTLE_HIGH</code></td>
+<td>Uyarı</td>
+<td>Hover gazı &gt; 0.6 (<code>hover_throttle_warn</code>): araç ağır veya güçsüz (itki/ağırlık &lt; 2)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="esc-telemetrisi-esc">ESC telemetrisi (<code>esc</code>)<a class="headerlink" href="#esc-telemetrisi-esc" title="Permanent link">&para;</a></h2>
+<p><strong>Veri:</strong> ArduPilot <code>ESC</code> mesajı veya PX4 <code>esc_status</code> konusu (DShot/BLHeli_32/AM32/KISS telemetrisi: RPM, voltaj, akım, sıcaklık, hata oranı). ESC telemetrisi yoksa modül atlanır.</p>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ESC_TEMP_HIGH</code></td>
+<td>Uyarı / Kritik</td>
+<td>ESC sıcaklığı ≥2 sn boyunca 85 °C (<code>temp_warn_c</code>) / 105 °C (<code>temp_critical_c</code>) üstünde. Tek ESC diğerlerinden 20 °C'den fazla sıcaksa sorun o motora özgü kabul edilir</td>
+</tr>
+<tr>
+<td><code>ESC_RPM_IMBALANCE</code></td>
+<td>Uyarı / Kritik</td>
+<td>Hover'da tek bir motorun tipik (ortanca) RPM'i diğerlerinden %8 / %15 sapıyor: hasarlı/yanlış pervane veya zorlanan motor. Motorlar gruplar hâlinde ayrılıyorsa (yük kayması) bulgu verilmez</td>
+</tr>
+<tr>
+<td><code>ESC_RPM_DROPOUT</code></td>
+<td>Kritik</td>
+<td>Havadayken diğer motorlar dönerken bir ESC ≥0.3 sn (<code>dropout_min_s</code>) 0 RPM bildiriyor: desync, motor durması veya telemetri kesintisi. Uçuş boyunca hiç dönmeyen motor da, çıkışına komut veriliyorsa, bulunur. Otopilotun o anda en düşük devri istediği (çıkış &lt; %20, <code>dropout_min_output</code>) motor sayılmaz</td>
+</tr>
+<tr>
+<td><code>ESC_TELEM_ERRORS</code></td>
+<td>Uyarı</td>
+<td>Uçuş boyunca medyan telemetri hata oranı &gt; %10</td>
+</tr>
+</tbody>
+</table>
+<h2 id="gps-gps">GPS (<code>gps</code>)<a class="headerlink" href="#gps-gps" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GPS_NO_FIX</code></td>
+<td>Uyarı</td>
+<td>GPS bağlı ama uçuş boyunca hiç 3D fix alınamadı (kapalı alanda beklenir)</td>
+</tr>
+<tr>
+<td><code>GPS_FIX_LOST</code></td>
+<td>Uyarı / Kritik</td>
+<td>Arm'lıyken alınmış 3D fix kayboldu. En uzun kayıp ≥ 2 sn (<code>min_bad_duration_s</code>) ise kritik</td>
+</tr>
+<tr>
+<td><code>GPS_LOW_SATS</code></td>
+<td>Uyarı</td>
+<td>Uydu sayısı &lt; 6 (<code>min_sats_warn</code>)</td>
+</tr>
+<tr>
+<td><code>GPS_HIGH_HDOP</code></td>
+<td>Uyarı</td>
+<td>HDOP &gt; 2.0 (<code>hdop_warn</code>)</td>
+</tr>
+<tr>
+<td><code>GPS_JUMP</code></td>
+<td>Uyarı</td>
+<td>Ardışık noktalar arası hız &gt; 50 m/s (<code>max_speed_mps</code>; uçakta 3 katı): glitch</td>
+</tr>
+</tbody>
+</table>
+<p>Haritada sorunlu bölümler kırmızı çizilir.</p>
+<h2 id="pusula-compass">Pusula (<code>compass</code>)<a class="headerlink" href="#pusula-compass" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>MAG_CURRENT_CORRELATION</code></td>
+<td>Uyarı / Kritik</td>
+<td>Manyetik alan şiddeti |B| akımla (yoksa gazla) birlikte değişiyor. Yönün etkisi (cos/sin yaw harmonikleri) kısmi korelasyonla çıkarılır. r ≥ 0.5 / 0.75 ve etki ≥ %3</td>
+</tr>
+<tr>
+<td><code>MAG_FIELD_VARIATION</code></td>
+<td>Uyarı / Kritik</td>
+<td>|B| uçuş içinde %25 / %45'ten fazla değişiyor</td>
+</tr>
+<tr>
+<td><code>MAG_INCONSISTENT</code></td>
+<td>Uyarı</td>
+<td>İki pusula arasında 15°'den fazla yön farkı</td>
+</tr>
+<tr>
+<td><code>MAG_HEADING_TRACK_DIFF</code></td>
+<td>Bilgi</td>
+<td>Hızlı düz uçuşta burun yönü ile GPS rotası arasında 30°'den büyük sürekli fark</td>
+</tr>
+</tbody>
+</table>
+<h2 id="tutum-pid-attitude">Tutum / PID (<code>attitude</code>)<a class="headerlink" href="#tutum-pid-attitude" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ATT_OSCILLATION</code></td>
+<td>Uyarı / Kritik</td>
+<td>PID kazançları (P/D) fazla yüksek. İki yoldan bulunur: (1) 2–15 Hz aralığında jiroskop/takip hatası spektrumunda medyanın 8 katı tepe ve ≥1° genlik; (2) hedef sabitken jiroskop 2 sn'lik pencerelerin en az %20'sinde (<code>osc_min_fraction</code>) 15 °/s'den (<code>osc_rate_rms_dps</code>) fazla, 2–40 Hz'de salınıyor</td>
+</tr>
+<tr>
+<td><code>ATT_TRACKING_ERROR</code></td>
+<td>Uyarı / Kritik</td>
+<td>Roll/pitch istenen-gerçek farkı RMS &gt; 4° / 6° veya %99'luk &gt; 15°: kazançlar düşük, rüzgâr veya motor doyumu. Aracın hedefi doğal tepki gecikmesiyle (en çok 0.25 sn) izlemesi hata sayılmaz</td>
+</tr>
+<tr>
+<td><code>ATT_YAW_TRACKING</code></td>
+<td>Uyarı</td>
+<td>Yaw hedefi sabitken takip hatası RMS &gt; 10°. Dönüş sırası ve sonrasındaki yakalama süresi (2 sn + kalan açı / 30 °/s, <code>yaw_catch_up_dps</code>) sayılmaz</td>
+</tr>
+<tr>
+<td><code>ATT_WIND_LIMIT</code></td>
+<td>Uyarı</td>
+<td>Multikopter konum tutarken (kumanda merkezde) sürenin %20'sinden (<code>wind_limit_fraction</code>) fazlasında ve en az 10 sn eğim sınırına dayanıyor ve hep aynı yöne yatıyor: rüzgâr payı bitmiş. Ters yöne sürükleniyorsa rüzgâr aracın yenebileceğinden güçlüdür</td>
+</tr>
+<tr>
+<td><code>ATT_SUDDEN_JUMP</code></td>
+<td>Kritik</td>
+<td>&gt; 400 °/s ani tutum değişimi veya aşırı yatış (izin verilen açının 2 katı, en az 60°; uçakta yukarıdaki sınır): çarpma, pervane kopması adayı</td>
+</tr>
+</tbody>
+</table>
+<p>Takip hatası yalnızca otopilotun kaydedilen açıyı izlediği modlarda ölçülür. Multikopterde <code>ACRO</code>, <code>FLIP</code>, <code>THROW</code> ve
+<code>TURTLE</code>; uçakta <code>MANUAL</code>, <code>STABILIZE</code>, <code>TRAINING</code>, <code>ACRO</code> ve <code>QACRO</code> dışarıda kalır: bu modlarda pilot yüzeyleri doğrudan
+sürer veya açı değil dönüş hızı izlenir. Kontrolcünün devrede olmadığı <code>MANUAL</code> uçuşta salınım da PID sorunu sayılmaz.
+ArduPlane'in yatay uçuşta yaw hedefi olarak yazdığı sabit 0 bir hedef değildir ve yok sayılır.</p>
+<p>Çarpma varsa takip hatası çarpmadan önceki veriyle hesaplanır, böylece çarpmanın kendisi "PID kötü" diye yorumlanmaz.</p>
+<p>ArduPilot varsayılan ayarda tutumu 10 Hz, jiroskobu 25 Hz kaydeder. Daha hızlı bir salınım bu kayıtların spektrumunda yanlış
+(örtüşmüş) frekansta görünür ya da hiç görünmez, ama genliği kaybolmaz. Bu yüzden ikinci yolda frekans, açısal hız genliğinin
+açı genliğine oranından hesaplanır (yaklaşık değerdir). 30 normal gerçek PX4 uçuşunda bu koşulu sağlayan pencerelerin oranı en çok
+%6, kazancı fazla yüksek SITL uçuşlarında %100'dür.</p>
+<h2 id="sensor-saglg-sensors">Sensör sağlığı (<code>sensors</code>)<a class="headerlink" href="#sensor-saglg-sensors" title="Permanent link">&para;</a></h2>
+<p><strong>Veri:</strong> otopilotun kendi sağlık bayrakları. ArduPilot'ta <code>IMU</code> (<code>AH</code>, <code>GH</code>), <code>BARO</code> (<code>Health</code>, 2025'ten beri <code>H</code>) ve <code>MAG</code>
+(<code>Health</code>); PX4'te <code>sensors_status_imu</code> ile, kaydedildiyse <code>sensors_status_baro</code> ve <code>sensors_status_mag</code>. Log bu bayrakları
+içermiyorsa modül atlanır. Yalnızca havadayken en az 0.5 sn (<code>min_fault_s</code>) süren arızalar raporlanır.</p>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SENSOR_ACCEL_FAIL</code></td>
+<td>Kritik</td>
+<td>Bir ivmeölçer sağlıksız işaretlendi veya dondu: üç ekseni en az 1 sn hiç değişmedi</td>
+</tr>
+<tr>
+<td><code>SENSOR_GYRO_FAIL</code></td>
+<td>Kritik</td>
+<td>Bir jiroskop sağlıksız işaretlendi veya dondu</td>
+</tr>
+<tr>
+<td><code>SENSOR_BARO_FAIL</code></td>
+<td>Uyarı / Kritik</td>
+<td>Bir barometre sağlıksız işaretlendi. Aynı anda çalışan başka barometre yoksa kritik</td>
+</tr>
+<tr>
+<td><code>SENSOR_MAG_FAIL</code></td>
+<td>Uyarı / Kritik</td>
+<td>Bir pusula sağlıksız işaretlendi. Aynı anda çalışan başka pusula yoksa kritik</td>
+</tr>
+</tbody>
+</table>
+<p>Donma denetimi ArduPilot loglarında yapılır; PX4 donmuş sensörü kendisi sağlıksız işaretler. Kapatılmış sensör
+(<code>COMPASS_USE2 = 0</code>, <code>INS_USE3 = 0</code>, PX4'te önceliği 0 olan) ne arıza ne de yedek sayılır. Takılı olmayan sensör de
+sayılmaz. ArduPilot aynı arızayı <code>ERR</code> kaydı olarak da yazar; bu durumda ayrıca <code>EVT_ERROR</code> verilmez.</p>
+<h2 id="ekf-ekf">EKF (<code>ekf</code>)<a class="headerlink" href="#ekf-ekf" title="Permanent link">&para;</a></h2>
+<p><strong>Veri:</strong> <code>XKF4</code>/<code>NKF4</code> (SV, SP, SH, SM test oranları), PX4 <code>estimator_status</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>EKF_INNOVATION_HIGH</code></td>
+<td>Uyarı</td>
+<td>Test oranı &gt; 1.0: ölçüm reddedildi</td>
+</tr>
+<tr>
+<td><code>EKF_RATIO_ELEVATED</code></td>
+<td>Bilgi / Uyarı</td>
+<td>Sürenin %20'sinden fazlasında &gt; 0.5: sensör sorunu eğilimi. Hangi oran yüksekse ilgili sensör söylenir (SM → pusula, SP/SV → GPS, SH → baro)</td>
+</tr>
+<tr>
+<td><code>EKF_LANE_SWITCH</code></td>
+<td>Bilgi</td>
+<td>EKF birincil çekirdek değiştirdi (IMU'lardan birinde sorun)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="guc-power">Güç (<code>power</code>)<a class="headerlink" href="#guc-power" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PWR_VCC_RANGE</code></td>
+<td>Uyarı</td>
+<td>Kart besleme voltajı 4.8–5.5 V dışında (<code>vcc_min</code>, <code>vcc_max</code>). 3 V altı değer ölçüm sayılmaz: kart bu voltajda log yazamaz</td>
+</tr>
+<tr>
+<td><code>PWR_VCC_UNSTABLE</code></td>
+<td>Uyarı</td>
+<td>Uçuş boyunca tepeden tepeye oynama &gt; 0.30 V (<code>vcc_ripple_warn_v</code>): güç modülü/BEC sorunu. 0.10–0.15 V olağandır</td>
+</tr>
+<tr>
+<td><code>PWR_BROWNOUT</code></td>
+<td>Kritik</td>
+<td>Log sonunda Vcc &lt; 4.6 V ve log aniden bitiyor</td>
+</tr>
+<tr>
+<td><code>PWR_OVERCURRENT</code></td>
+<td>Uyarı</td>
+<td>Kart güç bayraklarında aşırı akım</td>
+</tr>
+<tr>
+<td><code>PWR_USB_IN_FLIGHT</code></td>
+<td>Bilgi</td>
+<td>Uçuşta USB bağlı görünüyor</td>
+</tr>
+</tbody>
+</table>
+<h2 id="olaylar-events">Olaylar (<code>events</code>)<a class="headerlink" href="#olaylar-events" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>EVT_FAILSAFE</code></td>
+<td>Kritik / Uyarı / Bilgi</td>
+<td>Failsafe tetiklendi (radyo, batarya, GCS, EKF, GPS...). Neden Türkçe açıklanır. Yerde tetiklendiyse uyarı. PX4'ün eylemsiz batarya uyarıları ("RETURN ADVISED") uçuşta uyarı, yerde bilgi</td>
+</tr>
+<tr>
+<td><code>EVT_CRASH</code></td>
+<td>Kritik</td>
+<td>Crash check / free-fall. Öncesindeki 10 sn tüm grafiklerde vurgulanır</td>
+</tr>
+<tr>
+<td><code>EVT_ERROR</code></td>
+<td>Uyarı / Bilgi</td>
+<td>Çözülmemiş otopilot hata kodları (ERR alt sistem tablosu Türkçeye çevrilir) ve PX4'ün hata seviyesindeki mesajları. Kalkıştan önce ve inişten sonra yazılanlar bilgi. PX4'ün parametre, telemetri, log ve görev planı kayıtları araç sağlığını göstermediği için uçuşta da bilgi</td>
+</tr>
+<tr>
+<td><code>EVT_LOG_TRUNCATED</code></td>
+<td>Kritik</td>
+<td>Araç havadayken (arm'lı, irtifa/gaz yüksek) log bitiyor: güç kesintisi veya çarpma</td>
+</tr>
+<tr>
+<td><code>EVT_FILE_TRUNCATED</code></td>
+<td>Bilgi</td>
+<td>Dosyanın sonu yarım (son mesaj eksik)</td>
+</tr>
+<tr>
+<td><code>EVT_THRUST_LOSS</code></td>
+<td>Uyarı</td>
+<td>"Potential Thrust Loss" mesajı</td>
+</tr>
+<tr>
+<td><code>EVT_NOTABLE_MESSAGES</code></td>
+<td>Bilgi</td>
+<td>Önemli otopilot mesajları (PreArm, EKF, GPS, Failsafe...)</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="sabit-kanat-plane">Sabit kanat (<code>plane</code>)<a class="headerlink" href="#sabit-kanat-plane" title="Permanent link">&para;</a></h2>
+<p>Yalnızca uçak loglarında çalışır. <strong>Veri:</strong> ArduPilot <code>ARSP</code> (veya <code>CTUN.As</code>) ve <code>TECS</code>; PX4 <code>airspeed_validated</code> ve <code>tecs_status</code>. Kalkış ve iniş dışarıda kalsın diye 10 m (<code>min_check_alt_m</code>) üstü değerlendirilir.</p>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PLANE_AIRSPEED_LOW</code></td>
+<td>Uyarı / Kritik</td>
+<td>Hava hızı en az 1 sn minimumun %90'ının (<code>stall_margin</code>) altında. Minimum: <code>ARSPD_FBW_MIN</code> / <code>AIRSPEED_MIN</code> / <code>FW_AIRSPD_STALL</code> / <code>FW_AIRSPD_MIN</code>. Minimumun %75'inin altı kritik</td>
+</tr>
+<tr>
+<td><code>PLANE_AIRSPEED_BLOCKED</code></td>
+<td>Kritik</td>
+<td>GPS yer hızı &gt; 10 m/s iken hava hızı en az 5 sn &lt; 3 m/s: tıkalı/donmuş pitot veya kopuk hortum</td>
+</tr>
+<tr>
+<td><code>PLANE_AIRSPEED_UNHEALTHY</code></td>
+<td>Uyarı</td>
+<td>Otopilot hava hızı sensörünü en az 2 sn sağlıksız işaretledi</td>
+</tr>
+<tr>
+<td><code>PLANE_AIRSPEED_CALIBRATION</code></td>
+<td>Uyarı</td>
+<td>Uçuş boyunca medyan |hava hızı − yer hızı| &gt; 12 m/s: rüzgârla açıklanamaz, ölçek hatası</td>
+</tr>
+<tr>
+<td><code>PLANE_TECS_ALT_ERROR</code></td>
+<td>Uyarı / Kritik</td>
+<td>TECS irtifa takibi RMS &gt; 5 m / 10 m</td>
+</tr>
+<tr>
+<td><code>PLANE_TECS_SPEED_ERROR</code></td>
+<td>Uyarı / Kritik</td>
+<td>TECS hız takibi RMS &gt; 3 / 5 m/s</td>
+</tr>
+<tr>
+<td><code>PLANE_THROTTLE_SATURATED</code></td>
+<td>Uyarı</td>
+<td>Uçuşun %30'undan fazlasında TECS gazı ≥ %95: itki yetersiz</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Neden önemli:</strong> Sabit kanatta en büyük risk hız kaybıdır (stall). Hava hızı sensörü arızalandığında kontrolcü yanlış ölçüme göre gaz ve yunuslama verir; bu doğrudan stall'a götürebilir.</p>
+<hr />
+<h2 id="guvenlik-degerlendirmesi">Güvenlik değerlendirmesi<a class="headerlink" href="#guvenlik-degerlendirmesi" title="Permanent link">&para;</a></h2>
+<p>Bu bölüm sağlık skorunu etkilemez. Ayrı bir <strong>risk seviyesi</strong> üretir: Düşük / Orta (1 uyarı) / Yüksek (kritik veya ≥2 uyarı). Bulgular saldırı <strong>kanıtı değil</strong>, inceleme gerektiren belirtilerdir. Çok yollu yansıma, parazit veya yetkili operatör eylemleri de benzer izler bırakabilir.</p>
+<h3 id="gps-aldatma-gps_spoofing">GPS aldatma (<code>gps_spoofing</code>)<a class="headerlink" href="#gps-aldatma-gps_spoofing" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SEC_GPS_IMU_MISMATCH</code></td>
+<td>Uyarı</td>
+<td>GPS'ten türetilen hız değişimi, araç tutumundan (roll/pitch → yatay ivme) beklenen hız değişimiyle 10 sn pencerede 2 m/s'den fazla uyuşmuyor. GPS hareket ettiğini söylüyor ama araç eğilmiyor</td>
+</tr>
+<tr>
+<td><code>SEC_GPS_POS_VEL_DRIFT</code></td>
+<td>Uyarı</td>
+<td>GPS konumu, alıcının aynı anda bildirdiği (Doppler) hızdan ≥8 sn boyunca 0.5 m/s'den (<code>gps_pos_vel_drift_warn</code>, artı hızın %3'ü) fazla ayrışıyor. Otopilot konumu sabit tuttuğu için konumda görünmeyen yavaş kaydırmayı yakalar; tek bir sıçrama sayılmaz. 50 gerçek uçuşta en uzun aşım 2.4 sn'dir</td>
+</tr>
+<tr>
+<td><code>SEC_GPS_DRIFT</code></td>
+<td>Uyarı</td>
+<td>Konum tutma modunda (Loiter/PosHold), kumanda merkezdeyken GPS konumu ≥10 sn boyunca tek yönde ≥10 m kayıyor. Eğim sınırında harekete karşı yatan araç rüzgârla gerçekten sürükleniyordur; bu durum <code>ATT_WIND_LIMIT</code> olarak bildirilir</td>
+</tr>
+<tr>
+<td><code>SEC_GPS_BARO_MISMATCH</code></td>
+<td>Uyarı</td>
+<td>GPS irtifası ile barometre irtifası (ofset düzeltilmiş) 15 m'den fazla ayrışıyor</td>
+</tr>
+<tr>
+<td><code>SEC_SAT_JUMP</code></td>
+<td>Bilgi</td>
+<td>Uydu sayısında 1 sn içinde ≥5 artış</td>
+</tr>
+<tr>
+<td><code>SEC_GPS_TIME_JUMP</code></td>
+<td>Uyarı</td>
+<td>GPS saati ile sistem saati arasında &gt; 1 sn sıçrama</td>
+</tr>
+<tr>
+<td><code>SEC_IMPOSSIBLE_MOTION</code></td>
+<td>Bilgi</td>
+<td>GPS'te &gt; 30 m/s² yatay ivme</td>
+</tr>
+</tbody>
+</table>
+<h3 id="komut-denetimi-command_audit">Komut denetimi (<code>command_audit</code>)<a class="headerlink" href="#komut-denetimi-command_audit" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SEC_PARAM_CHANGE_INFLIGHT</code></td>
+<td>Uyarı / Kritik</td>
+<td>Uçuşta parametre değişti. Failsafe, geofence, arming gibi güvenlik parametreleriyse kritik. Otopilotun kendi yazdığı ve AutoTune sırasında değişen parametreler sayılmaz; beklediğiniz diğer değişiklikleri <code>security.param_change_whitelist</code> ile hariç tutun</td>
+</tr>
+<tr>
+<td><code>SEC_MISSION_CHANGED</code></td>
+<td>Uyarı</td>
+<td>Görev uçuş sırasında yeniden yüklendi/değişti</td>
+</tr>
+<tr>
+<td><code>SEC_MULTIPLE_COMMAND_SOURCES</code></td>
+<td>Bilgi / Uyarı</td>
+<td>Uçuşta birden fazla kaynaktan komut. Araç dışında birden fazla sistem kimliği varsa uyarı</td>
+</tr>
+<tr>
+<td><code>SEC_UNEXPECTED_DISARM</code></td>
+<td>Kritik</td>
+<td>Havadayken (≥ 2 m) disarm ve çarpma kaydı yok</td>
+</tr>
+</tbody>
+</table>
+<h3 id="mod-degisiklikleri-mode_changes">Mod değişiklikleri (<code>mode_changes</code>)<a class="headerlink" href="#mod-degisiklikleri-mode_changes" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SEC_MODE_NO_RC</code></td>
+<td>Uyarı</td>
+<td>Mod değişti ama kumandanın mod anahtarları değişmedi: GCS veya harici komut. ArduPilot'ta <code>FLTMODE_CH</code>; PX4'te <code>RC_MAP_FLTMODE</code> ve tüm <code>RC_MAP_*_SW</code> (RTL, loiter, offboard ...) kanallarına bakılır. PX4'te kesin kaynak <code>vehicle_command</code> kaydından bulunur: dış komutta sistem/bileşen kimliği yazılır, görevin kendi "eve dön" adımı sayılmaz</td>
+</tr>
+<tr>
+<td><code>SEC_MODE_REASON_MISMATCH</code></td>
+<td>Uyarı</td>
+<td>Kayıtlı mod değişikliği nedeni "RC" ama RC verisi değişmemiş</td>
+</tr>
+<tr>
+<td><code>SEC_RETURN_NO_FAILSAFE</code></td>
+<td>Bilgi</td>
+<td>Failsafe olmadan RTL/LAND'e geçiş</td>
+</tr>
+</tbody>
+</table>
+<h3 id="baglant-yaplandrmas-link_security">Bağlantı yapılandırması (<code>link_security</code>)<a class="headerlink" href="#baglant-yaplandrmas-link_security" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SEC_SIGNING_OFF</code></td>
+<td>Bilgi</td>
+<td>PX4 <code>MAV_SIGN_CFG=0</code>: araç imzasız MAVLink komutlarını kabul eder</td>
+</tr>
+<tr>
+<td><code>SEC_MAVLINK1_LINK</code></td>
+<td>Bilgi</td>
+<td>ArduPilot <code>SERIALn_PROTOCOL=1</code> (USB hariç) veya PX4 <code>MAV_PROTO_VER=1</code>: MAVLink1 imzalanamaz. PX4 1.17'den beri bu değer kendiliğinden MAVLink2'ye geçtiği için bulgu sayılmaz. Eski donanım yazılımında (Copter &lt; 3.5 ...) güncelleme önerilir</td>
+</tr>
+</tbody>
+</table>
+<h3 id="telemetri-logu-denetimi-fla-tlog">Telemetri logu denetimi (<code>fla tlog</code>)<a class="headerlink" href="#telemetri-logu-denetimi-fla-tlog" title="Permanent link">&para;</a></h3>
+<p>Yer istasyonunun <code>.tlog</code> kaydı, uçuş logunda görünmeyen bağlantı bilgisini içerir: her paketin MAVLink sürümü,
+MAVLink2 paketinin imzalı olup olmadığı ve komutu gönderen sistem/bileşen kimliği (sysid/compid). İmzanın
+kriptografik doğruluğu kontrol edilmez (anahtar gerekir).</p>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SEC_TLOG_UNSIGNED</code></td>
+<td>Uyarı</td>
+<td>MAVLink2 paketlerinin hiçbiri imzalı değil</td>
+</tr>
+<tr>
+<td><code>SEC_TLOG_MIXED_SIGNING</code></td>
+<td>Uyarı / Kritik</td>
+<td>İmzalı akışta imzasız paket var; imzasız <strong>komut</strong> varsa kritik (imzalama zorunlu değil, enjeksiyon mümkün)</td>
+</tr>
+<tr>
+<td><code>SEC_TLOG_UNKNOWN_SOURCE</code></td>
+<td>Kritik</td>
+<td>GCS heartbeat'i göndermeyen ve araç olmayan bir kaynaktan komut (mod, görev, parametre, arm ...)</td>
+</tr>
+<tr>
+<td><code>SEC_TLOG_MULTIPLE_GCS</code></td>
+<td>Uyarı</td>
+<td>Birden fazla GCS sistem kimliği komut gönderdi</td>
+</tr>
+<tr>
+<td><code>SEC_TLOG_CRITICAL_CMD</code></td>
+<td>Uyarı</td>
+<td>Uçuşu sonlandırma, yeniden başlatma veya imza anahtarı komutu</td>
+</tr>
+<tr>
+<td><code>SEC_TLOG_MAVLINK1</code></td>
+<td>Bilgi</td>
+<td>Paketlerin %1'inden fazlası MAVLink1</td>
+</tr>
+<tr>
+<td><code>SEC_TLOG_PARAM_SET</code></td>
+<td>Bilgi</td>
+<td>Telemetri üzerinden yapılan parametre değişiklikleri</td>
+</tr>
+<tr>
+<td><code>SEC_TLOG_EMPTY</code></td>
+<td>Bilgi</td>
+<td>Dosyada çözülebilen MAVLink paketi yok</td>
+</tr>
+</tbody>
+</table>
+<p>Yalnızca veri isteyen komutlar (<code>REQUEST_MESSAGE</code>, <code>SET_MESSAGE_INTERVAL</code> ...) komut sayılmaz. Kritik bulgu
+varsa <code>fla tlog</code> 2 çıkış koduyla biter.</p>
+<hr />
+<h2 id="ml-anomali-tespiti-ml">ML anomali tespiti (<code>--ml</code>)<a class="headerlink" href="#ml-anomali-tespiti-ml" title="Permanent link">&para;</a></h2>
+<p>Havada geçen süre 10 Hz'e örneklenir. 22 kanal kullanılır: takip hataları, açısal hız, titreşim, clip hızı, motor farkı, göreli gaz, hücre voltajı değişim hızı, göreli akım, GPS sıçraması, hız, uydu, HDOP, fix kaybı, EKF oranı, Vcc sapması, manyetik alan sapması, dikey hız. 2 sn pencerelerde (1 sn adım) ortalama, standart sapma ve mutlak maksimum çıkarılır.</p>
+<p>Araca veya konuma göre seviyesi değişen kanallar (gaz, akım, alan şiddeti, uydu sayısı) uçuşun kendi medyanına göre normalize edilir. Model "bu araç için olağan dışı" değişimleri arar.</p>
+<p>Titreşim kanalları otopilotun uyarı eşiğine bölünerek birimsizleştirilir (PX4 ve ArduPilot ölçekleri farklıdır).</p>
+<p><strong>Hazır model:</strong> pakette 30 gerçek, sağlıklı PX4 uçuşu (PX4 Flight Review) ve 16 sentetik uçuşun pencere öznitelikleri gelir. İlk <code>--ml</code> çalıştırmasında model (<code>iforest</code>, <code>autoencoder</code> ...) bu veriyle eğitilip önbelleğe alınır. Model dosyası yerine veri dağıtıldığı için her sklearn sürümünde çalışır. Kendi aracınızın normal uçuşlarıyla <code>fla ml train</code> en iyi sonucu verir.</p>
+<p>Eğitimde ve ayarda kullanılmamış 111 gerçek PX4 uçuşunda (60 normal, 51 problemli) ölçülen:</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>AUC (%95 güven aralığı)</th>
+<th>En az bir <code>ML_ANOMALY</code> çıkan normal uçuş</th>
+<th>En az bir <code>ML_ANOMALY</code> çıkan problemli uçuş</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>iforest</code> (varsayılan)</td>
+<td>0.86 (0.78–0.93)</td>
+<td>%15</td>
+<td>%73</td>
+</tr>
+<tr>
+<td><code>ocsvm</code></td>
+<td>0.85 (0.77–0.91)</td>
+<td>%15</td>
+<td>%69</td>
+</tr>
+<tr>
+<td><code>autoencoder</code></td>
+<td>0.87 (0.80–0.93)</td>
+<td>%38</td>
+<td>%78</td>
+</tr>
+</tbody>
+</table>
+<p>Normal uçuşlardaki bulguların çoğu birkaç saniyelik tek bölgedir. Tek pencerelik sapmaları görmek istemiyorsanız <code>ml.min_duration_s</code> değerini 2.5 yapın (bir pencere 2 sn'dir).</p>
+<p>Skor 0–1 arasıdır: 0.5 = modelin <strong>görmediği</strong> normal uçuşların en uç %1'i. Bu nokta eğitim sırasında bulunur: normal uçuşlar beş gruba ayrılır, her grup diğer dördüyle eğitilen modelle puanlanır. Eğitilen uçuşların kendi puanları kullanılsaydı yeni bir normal uçuş kolayca eşiği aşardı. Eşik 0.6 (<code>ml.score_threshold</code>). Eğitim aralığının çok dışına çıkan değerler her modelde yüksek skor alır (aralık koruması). <code>ML_ANOMALY</code> bulgusu en çok sapan 3 sinyali listeler ve skoru etkilemez.</p>
+<h2 id="suru-fla-swarm">Sürü (<code>fla swarm</code>)<a class="headerlink" href="#suru-fla-swarm" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Kod</th>
+<th>Seviye</th>
+<th>Kural</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SWARM_SEPARATION</code></td>
+<td>Kritik</td>
+<td>İki araç havadayken 3B mesafe &lt; <code>--min-sep</code> (varsayılan 3 m)</td>
+</tr>
+<tr>
+<td><code>SWARM_FORMATION_ERROR</code></td>
+<td>Uyarı</td>
+<td>Araç formasyondaki yerinden RMS &gt; 5 m (<code>swarm.formation_warn_m</code>) saptı</td>
+</tr>
+<tr>
+<td><code>SWARM_WEAKEST</code></td>
+<td>Uyarı / Kritik</td>
+<td>En düşük skorlu araç (skor &lt; 80)</td>
+</tr>
+<tr>
+<td><code>SWARM_NO_OVERLAP</code></td>
+<td>Uyarı</td>
+<td>Loglar aynı anda kaydedilmemiş; ortak zamanı olmayan araç mesafe ve formasyon hesabına katılmaz</td>
+</tr>
+<tr>
+<td><code>SWARM_SYNC_APPROX</code></td>
+<td>Bilgi</td>
+<td>GPS zamanı olmayan loglar arm anına, arm kaydı da yoksa log başlangıcına göre hizalandı</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.sections", "content.code.copy", "search.highlight"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Kopyaland\u0131", "clipboard.copy": "Kopyala", "search.result.more.one": "Bu sayfada 1 tane daha", "search.result.more.other": "Bu sayfada # tane daha", "search.result.none": "E\u015fle\u015fen dok\u00fcman bulunamad\u0131", "search.result.one": "1 dok\u00fcman bulundu", "search.result.other": "# dok\u00fcman bulundu", "search.result.placeholder": "Aramaya ba\u015flamak i\u00e7in yaz\u0131n", "search.result.term.missing": "Eksik", "select.version": "Versiyon se\u00e7"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

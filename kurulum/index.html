@@ -1,0 +1,977 @@
+
+<!doctype html>
+<html lang="tr" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="İHA uçuş loglarını (ArduPilot, PX4) otomatik analiz eden açık kaynak araç">
+      
+      
+      
+      
+        <link rel="prev" href="..">
+      
+      
+        <link rel="next" href="../kullanim/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Kurulum - flight-log-analyzer</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#kurulum" class="md-skip">
+          Ana içeriğe geç
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Başlık">
+    <a href=".." title="flight-log-analyzer" class="md-header__button md-logo" aria-label="flight-log-analyzer" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            flight-log-analyzer
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Kurulum
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Koyu tema"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Koyu tema" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Açık tema"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Açık tema" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Ara" placeholder="Ara" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Ara">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Temizle" aria-label="Temizle" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Arama başlatılıyor
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/07enesavci/flight-log-analyzer" title="Depoya git" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigasyon" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="flight-log-analyzer" class="md-nav__button md-logo" aria-label="flight-log-analyzer" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    flight-log-analyzer
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/07enesavci/flight-log-analyzer" title="Depoya git" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ana sayfa
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kurulum
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kurulum
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="İçindekiler">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      İçindekiler
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-python-ile-onerilen" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Python ile (önerilen)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Python ile (önerilen)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#windows-powershell" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows (PowerShell)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linux-macos" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Linux / macOS
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#uv-ile-daha-hzl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        uv ile (daha hızlı)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-kurulum-secenekleri-extras" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Kurulum seçenekleri (extras)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-pythonsuz-paket-windows-linux" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Python'suz paket (Windows / Linux)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-docker" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Docker
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-yerel-llm-istege-bagl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Yerel LLM (isteğe bağlı)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-ortam-degiskenleri" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Ortam değişkenleri
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sorun-giderme" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sorun giderme
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kullanim/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kullanım
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analizler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Analizler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ubuntu_dogrulama/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SITL ve Ollama (Ubuntu)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../katki/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Katkı
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="İçindekiler">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      İçindekiler
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-python-ile-onerilen" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Python ile (önerilen)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Python ile (önerilen)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#windows-powershell" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows (PowerShell)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linux-macos" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Linux / macOS
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#uv-ile-daha-hzl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        uv ile (daha hızlı)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-kurulum-secenekleri-extras" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Kurulum seçenekleri (extras)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-pythonsuz-paket-windows-linux" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Python'suz paket (Windows / Linux)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-docker" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Docker
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-yerel-llm-istege-bagl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Yerel LLM (isteğe bağlı)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-ortam-degiskenleri" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Ortam değişkenleri
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sorun-giderme" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sorun giderme
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="kurulum">Kurulum<a class="headerlink" href="#kurulum" title="Permanent link">&para;</a></h1>
+<p><code>fla</code> Python 3.11 veya üstü gerektirir. Windows, Linux ve macOS'ta çalışır.</p>
+<h2 id="1-python-ile-onerilen">1. Python ile (önerilen)<a class="headerlink" href="#1-python-ile-onerilen" title="Permanent link">&para;</a></h2>
+<h3 id="windows-powershell">Windows (PowerShell)<a class="headerlink" href="#windows-powershell" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="c"># Python yoksa: https://www.python.org/downloads/ (kurulumda "Add to PATH" işaretleyin)</span>
+<span class="c"># veya: winget install Python.Python.3.12</span>
+<span class="n">git</span> <span class="n">clone</span> <span class="n">https</span><span class="p">://</span><span class="n">github</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">07enesavci</span><span class="p">/</span><span class="n">flight-log-analyzer</span><span class="p">.</span><span class="n">git</span>
+<span class="nb">cd </span><span class="n">flight-log-analyzer</span>
+<span class="n">python</span> <span class="n">-m</span> <span class="n">venv</span> <span class="p">.</span><span class="n">venv</span>
+<span class="p">.</span><span class="n">venv</span><span class="p">\</span><span class="n">Scripts</span><span class="p">\</span><span class="n">Activate</span><span class="p">.</span><span class="n">ps1</span>
+<span class="n">pip</span> <span class="n">install</span> <span class="n">-e</span> <span class="s2">".[all]"</span>       <span class="c"># kaynak koddan</span>
+<span class="n">fla</span> <span class="p">-</span><span class="n">-version</span>
+</code></pre></div>
+<p>PowerShell betik çalıştırmayı engelliyorsa bir kez şunu çalıştırın: <code>Set-ExecutionPolicy -Scope CurrentUser RemoteSigned</code></p>
+<h3 id="linux-macos">Linux / macOS<a class="headerlink" href="#linux-macos" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/07enesavci/flight-log-analyzer.git
+<span class="nb">cd</span><span class="w"> </span>flight-log-analyzer
+python3<span class="w"> </span>-m<span class="w"> </span>venv<span class="w"> </span>.venv
+<span class="nb">source</span><span class="w"> </span>.venv/bin/activate
+pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[all]"</span>
+fla<span class="w"> </span>--version
+</code></pre></div>
+<h3 id="uv-ile-daha-hzl">uv ile (daha hızlı)<a class="headerlink" href="#uv-ile-daha-hzl" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>venv<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[all]"</span>
+</code></pre></div>
+<h2 id="2-kurulum-secenekleri-extras">2. Kurulum seçenekleri (extras)<a class="headerlink" href="#2-kurulum-secenekleri-extras" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Komut</th>
+<th>İçerik</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pip install -e .</code></td>
+<td>Çekirdek: ayrıştırıcılar, analizler, CLI, HTML/PDF rapor, ML (scikit-learn)</td>
+</tr>
+<tr>
+<td><code>pip install -e ".[web]"</code></td>
+<td>+ Streamlit web arayüzü</td>
+</tr>
+<tr>
+<td><code>pip install -e ".[api]"</code></td>
+<td>+ FastAPI REST servisi</td>
+</tr>
+<tr>
+<td><code>pip install -e ".[deep]"</code></td>
+<td>+ PyTorch (LSTM autoencoder)</td>
+</tr>
+<tr>
+<td><code>pip install -e ".[all]"</code></td>
+<td>Hepsi (PyTorch hariç)</td>
+</tr>
+<tr>
+<td><code>pip install -e ".[all,dev]"</code></td>
+<td>+ Geliştirici araçları (pytest, ruff, mypy, pre-commit)</td>
+</tr>
+</tbody>
+</table>
+<p>LLM özelliği ek Python paketi gerektirmez. Yerel bir LLM sunucusu yeterlidir (aşağıya bakın).</p>
+<h2 id="3-pythonsuz-paket-windows-linux">3. Python'suz paket (Windows / Linux)<a class="headerlink" href="#3-pythonsuz-paket-windows-linux" title="Permanent link">&para;</a></h2>
+<p>Python kurmak istemeyen kullanıcılar için GitHub'daki <a href="https://github.com/07enesavci/flight-log-analyzer/releases">Releases</a>
+sayfasında hazır paketler bulunur: <code>fla-&lt;sürüm&gt;-windows-amd64.zip</code> ve <code>fla-&lt;sürüm&gt;-linux-x86_64.zip</code>.</p>
+<ol>
+<li>Zip dosyasını indirip bir klasöre açın.</li>
+<li>Komut satırında <code>fla\fla.exe</code> (Linux'ta <code>fla/fla</code>) çalıştırın: <code>fla\fla.exe demo</code>, <code>fla\fla.exe analyze ucus.bin --open</code>.</li>
+<li>İsterseniz <code>fla</code> klasörünü PATH'e ekleyin.</li>
+</ol>
+<p>Pakette komut satırı, HTML/PDF/JSON raporları, ML ve yerel LLM istemcisi vardır. Web arayüzü (Streamlit),
+REST API ve LSTM modeli yoktur; bunlar için Python ile kurun. İlk açılış, Windows Defender dosyaları bir kez
+taradığı için birkaç dakika sürebilir; sonraki açılışlar ~1 saniyedir.</p>
+<p>Paketi kendiniz üretmek için: <code>pip install pyinstaller</code> ve <code>python packaging/build_exe.py</code>.</p>
+<h2 id="4-docker">4. Docker<a class="headerlink" href="#4-docker" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>build<span class="w"> </span>-t<span class="w"> </span>fla<span class="w"> </span>.
+docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>-p<span class="w"> </span><span class="m">8501</span>:8501<span class="w"> </span>fla<span class="w">                          </span><span class="c1"># web arayüzü → http://localhost:8501</span>
+docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>-v<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">:/data"</span><span class="w"> </span>fla<span class="w"> </span>fla<span class="w"> </span>analyze<span class="w"> </span>/data/ucus.bin<span class="w"> </span>--out<span class="w"> </span>/data/<span class="w">   </span><span class="c1"># CLI</span>
+docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>-p<span class="w"> </span><span class="m">8000</span>:8000<span class="w"> </span>fla<span class="w"> </span>fla<span class="w"> </span>api<span class="w"> </span>--host<span class="w"> </span><span class="m">0</span>.0.0.0<span class="w">    </span><span class="c1"># REST API → http://localhost:8000/docs</span>
+</code></pre></div>
+<p>Windows PowerShell'de <code>$PWD</code> yerine <code>${PWD}</code> kullanın.</p>
+<h2 id="5-yerel-llm-istege-bagl">5. Yerel LLM (isteğe bağlı)<a class="headerlink" href="#5-yerel-llm-istege-bagl" title="Permanent link">&para;</a></h2>
+<p>Türkçe yapay zekâ özeti ve <code>fla ask</code> için yerel bir dil modeli gerekir. Verileriniz bilgisayarınızdan çıkmaz.</p>
+<ol>
+<li><a href="https://ollama.com">Ollama</a> kurun (Windows/Linux/macOS).</li>
+<li>Türkçesi iyi bir model indirin:
+   <div class="highlight"><pre><span></span><code>ollama<span class="w"> </span>pull<span class="w"> </span>qwen2.5:7b<span class="w">        </span><span class="c1"># ~4.7 GB, 8 GB+ RAM önerilir</span>
+ollama<span class="w"> </span>pull<span class="w"> </span>llama3.2:3b<span class="w">       </span><span class="c1"># düşük donanım için</span>
+</code></pre></div></li>
+<li>Kullanın:
+   <div class="highlight"><pre><span></span><code>fla<span class="w"> </span>analyze<span class="w"> </span>ucus.bin<span class="w"> </span>--llm
+fla<span class="w"> </span>ask<span class="w"> </span>ucus.bin<span class="w"> </span><span class="s2">"Bu uçuşta en ciddi sorun neydi?"</span>
+</code></pre></div></li>
+</ol>
+<p>İsteğe bağlı: bilgi notlarında anlamsal arama için çok dilli bir gömme modeli indirin. Varsa otomatik kullanılır, yoksa TF-IDF araması yeterlidir:</p>
+<div class="highlight"><pre><span></span><code>ollama<span class="w"> </span>pull<span class="w"> </span>bge-m3<span class="w">            </span><span class="c1"># ~1.2 GB; alternatif: nomic-embed-text</span>
+</code></pre></div>
+<p>LM Studio, llama.cpp veya vLLM gibi OpenAI uyumlu bir sunucu kullanıyorsanız:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># Linux/macOS</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">FLA_LLM_BACKEND</span><span class="o">=</span>openai<span class="w"> </span><span class="nv">FLA_LLM_URL</span><span class="o">=</span>http://localhost:1234/v1
+<span class="c1"># Windows PowerShell</span>
+<span class="nv">$env</span>:FLA_LLM_BACKEND<span class="o">=</span><span class="s2">"openai"</span><span class="p">;</span><span class="w"> </span><span class="nv">$env</span>:FLA_LLM_URL<span class="o">=</span><span class="s2">"http://localhost:1234/v1"</span>
+</code></pre></div>
+<h2 id="6-ortam-degiskenleri">6. Ortam değişkenleri<a class="headerlink" href="#6-ortam-degiskenleri" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Değişken</th>
+<th>Açıklama</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FLA_CONFIG</code></td>
+<td>Varsayılan eşik dosyası yolu</td>
+</tr>
+<tr>
+<td><code>FLA_CACHE_DIR</code></td>
+<td>Parquet önbellek klasörü (varsayılan: Windows <code>%LOCALAPPDATA%\fla\cache</code>, Linux <code>~/.cache/fla</code>)</td>
+</tr>
+<tr>
+<td><code>FLA_CACHE_MAX_MB</code></td>
+<td>Önbellek sınırı (varsayılan 2048 MB; <code>0</code> = sınırsız). Aşılınca en uzun süredir açılmayan logların kaydı silinir</td>
+</tr>
+<tr>
+<td><code>FLA_MODEL_DIR</code></td>
+<td>ML model klasörü</td>
+</tr>
+<tr>
+<td><code>FLA_LLM_BACKEND</code>, <code>FLA_LLM_URL</code>, <code>FLA_LLM_MODEL</code>, <code>FLA_LLM_TIMEOUT</code></td>
+<td>LLM ayarları</td>
+</tr>
+<tr>
+<td><code>FLA_RAG_DIR</code></td>
+<td>LLM'e verilecek ek bilgi notları (<code>.md</code>) klasörü</td>
+</tr>
+<tr>
+<td><code>FLA_RAG_EMBED_MODEL</code></td>
+<td>RAG gömme modeli (varsayılan: sunucuda varsa bge-m3, nomic-embed-text...; boş = kapalı)</td>
+</tr>
+<tr>
+<td><code>FLA_RAG_EMBED</code></td>
+<td><code>0</code> verilirse gömme kullanılmaz, yalnızca TF-IDF</td>
+</tr>
+<tr>
+<td><code>FLA_API_MAX_MB</code></td>
+<td>REST API yükleme sınırı (varsayılan 512 MB)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="sorun-giderme">Sorun giderme<a class="headerlink" href="#sorun-giderme" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Belirti</th>
+<th>Çözüm</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>fla</code> komutu bulunamadı</td>
+<td>Sanal ortamı etkinleştirin veya <code>python -m fla</code> kullanın</td>
+</tr>
+<tr>
+<td>Terminalde Türkçe karakterler bozuk (eski Windows konsolu)</td>
+<td>Windows Terminal kullanın veya <code>chcp 65001</code></td>
+</tr>
+<tr>
+<td>"Bu bir telemetri (.tlog) dosyası gibi görünüyor"</td>
+<td>SD karttaki DataFlash <code>.bin</code> dosyasını kullanın (Mission Planner → DataFlash Logs)</td>
+</tr>
+<tr>
+<td>PDF'te Türkçe karakter yok</td>
+<td>matplotlib kurulu olmalı (DejaVu yazı tipi onunla gelir)</td>
+</tr>
+<tr>
+<td><code>--ml</code> normal uçuşta da alarm veriyor</td>
+<td>Hazır model farklı araçlarla eğitildi; kendi normal uçuşlarınızla <code>fla ml train</code> çalıştırın</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.sections", "content.code.copy", "search.highlight"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Kopyaland\u0131", "clipboard.copy": "Kopyala", "search.result.more.one": "Bu sayfada 1 tane daha", "search.result.more.other": "Bu sayfada # tane daha", "search.result.none": "E\u015fle\u015fen dok\u00fcman bulunamad\u0131", "search.result.one": "1 dok\u00fcman bulundu", "search.result.other": "# dok\u00fcman bulundu", "search.result.placeholder": "Aramaya ba\u015flamak i\u00e7in yaz\u0131n", "search.result.term.missing": "Eksik", "select.version": "Versiyon se\u00e7"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,1224 @@
+
+<!doctype html>
+<html lang="tr" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="İHA uçuş loglarını (ArduPilot, PX4) otomatik analiz eden açık kaynak araç">
+      
+      
+      
+      
+        <link rel="prev" href="../kurulum/">
+      
+      
+        <link rel="next" href="../analizler/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Kullanım - flight-log-analyzer</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#kullanm" class="md-skip">
+          Ana içeriğe geç
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Başlık">
+    <a href=".." title="flight-log-analyzer" class="md-header__button md-logo" aria-label="flight-log-analyzer" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            flight-log-analyzer
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Kullanım
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Koyu tema"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Koyu tema" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Açık tema"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Açık tema" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Ara" placeholder="Ara" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Ara">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Temizle" aria-label="Temizle" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Arama başlatılıyor
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/07enesavci/flight-log-analyzer" title="Depoya git" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigasyon" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="flight-log-analyzer" class="md-nav__button md-logo" aria-label="flight-log-analyzer" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    flight-log-analyzer
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/07enesavci/flight-log-analyzer" title="Depoya git" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ana sayfa
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kurulum/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kurulum
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kullanım
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kullanım
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="İçindekiler">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      İçindekiler
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#tek-log-analizi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tek log analizi
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Tek log analizi">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#toplu-analiz" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Toplu analiz
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#raporu-okuma" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Raporu okuma
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#web-arayuzu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Web arayüzü
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#oncesi-sonras-karslastrma" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Öncesi / sonrası karşılaştırma
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#suru-analizi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sürü analizi
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#canl-izleme-fla-live" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Canlı izleme (fla live)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#telemetri-baglants-denetimi-tlog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Telemetri bağlantısı denetimi (.tlog)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ML
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="ML">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#gercek-loglarla-dogrulama" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Gerçek loglarla doğrulama
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ornek-veri-ve-veri-seti" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Örnek veri ve veri seti
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#esikleri-ayarlama" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Eşikleri ayarlama
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#yerel-llm-ile-ozet-ve-soru" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Yerel LLM ile özet ve soru
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#python-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python API
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rest-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        REST API
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analizler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Analizler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ubuntu_dogrulama/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SITL ve Ollama (Ubuntu)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../katki/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Katkı
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="İçindekiler">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      İçindekiler
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#tek-log-analizi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tek log analizi
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Tek log analizi">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#toplu-analiz" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Toplu analiz
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#raporu-okuma" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Raporu okuma
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#web-arayuzu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Web arayüzü
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#oncesi-sonras-karslastrma" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Öncesi / sonrası karşılaştırma
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#suru-analizi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sürü analizi
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#canl-izleme-fla-live" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Canlı izleme (fla live)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#telemetri-baglants-denetimi-tlog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Telemetri bağlantısı denetimi (.tlog)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ML
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="ML">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#gercek-loglarla-dogrulama" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Gerçek loglarla doğrulama
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ornek-veri-ve-veri-seti" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Örnek veri ve veri seti
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#esikleri-ayarlama" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Eşikleri ayarlama
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#yerel-llm-ile-ozet-ve-soru" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Yerel LLM ile özet ve soru
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#python-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python API
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rest-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        REST API
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="kullanm">Kullanım<a class="headerlink" href="#kullanm" title="Permanent link">&para;</a></h1>
+<h2 id="tek-log-analizi">Tek log analizi<a class="headerlink" href="#tek-log-analizi" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>fla<span class="w"> </span>analyze<span class="w"> </span>ucus.bin
+</code></pre></div>
+<p>Terminalde sağlık skoru, bulgu tablosu ve önerilen adımlar görünür. Logun yanına <code>ucus_rapor.html</code> yazılır.</p>
+<table>
+<thead>
+<tr>
+<th>Seçenek</th>
+<th>Açıklama</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-o, --out YOL</code></td>
+<td>Rapor dosyası (tek log) veya klasörü. <code>.pdf</code> ile biten ad PDF de üretir (HTML yanına yazılır)</td>
+</tr>
+<tr>
+<td><code>--pdf</code></td>
+<td>PDF rapor da üret</td>
+</tr>
+<tr>
+<td><code>--json</code></td>
+<td>Sonucu JSON olarak stdout'a yaz (başka araçlara aktarmak için). Klasör veya birden fazla log verilirse liste, tek log verilirse tek nesne</td>
+</tr>
+<tr>
+<td><code>--no-report</code></td>
+<td>HTML üretme</td>
+</tr>
+<tr>
+<td><code>--open</code></td>
+<td>Raporu tarayıcıda aç</td>
+</tr>
+<tr>
+<td><code>--cdn</code></td>
+<td>Plotly'yi internetten yükle (HTML ~6.5 MB yerine ~1.3 MB, ama internet gerekir)</td>
+</tr>
+<tr>
+<td><code>-c, --config DOSYA</code></td>
+<td>Kendi eşik dosyanız</td>
+</tr>
+<tr>
+<td><code>-p, --profile AD</code></td>
+<td>Hazır profil: <code>small</code>, <code>large</code>, <code>liion</code></td>
+</tr>
+<tr>
+<td><code>--ml</code></td>
+<td>ML anomali tespitini de çalıştır</td>
+</tr>
+<tr>
+<td><code>--llm [--model AD]</code></td>
+<td>Yerel LLM ile Türkçe özet</td>
+</tr>
+<tr>
+<td><code>--only MODÜL</code> / <code>--exclude MODÜL</code></td>
+<td>Yalnızca belirli modüller / modül atla (<code>fla analyzers</code> ile liste). Yanlış yazılan modül adı hatadır</td>
+</tr>
+<tr>
+<td><code>--hide-info</code></td>
+<td>Bilgi seviyesindeki bulguları terminalde gizle</td>
+</tr>
+<tr>
+<td><code>--fail-on warning/critical</code></td>
+<td>Güvenlik ve ML dahil herhangi bir bulgu bu seviyede veya üstündeyse çıkış kodu 2, okunamayan log varsa 1 (CI/otomasyon için)</td>
+</tr>
+<tr>
+<td><code>--no-cache</code></td>
+<td>Önbelleği atla</td>
+</tr>
+</tbody>
+</table>
+<h3 id="toplu-analiz">Toplu analiz<a class="headerlink" href="#toplu-analiz" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>fla<span class="w"> </span>analyze<span class="w"> </span>loglar/<span class="w"> </span>-o<span class="w"> </span>raporlar/<span class="w">          </span><span class="c1"># klasördeki tüm .bin/.ulg/.log dosyaları</span>
+fla<span class="w"> </span>analyze<span class="w"> </span>loglar/<span class="w"> </span>--json<span class="w"> </span>&gt;<span class="w"> </span>sonuc.json<span class="w">   </span><span class="c1"># tümü tek JSON dizisi</span>
+</code></pre></div>
+<p>Okunamayan bir log diğerlerini durdurmaz; sonunda kaç logun okunamadığı yazılır. Aynı rapor adına düşen loglar
+birbirinin üzerine yazılmaz: ada klasör adı (<code>a_ucus_rapor.html</code>, <code>b_ucus_rapor.html</code>), aynı klasördeyse uzantı
+(<code>ucus_bin_rapor.html</code>, <code>ucus_ulg_rapor.html</code>) eklenir.</p>
+<table>
+<thead>
+<tr>
+<th>Çıkış kodu</th>
+<th>Anlamı</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>Analiz tamamlandı</td>
+</tr>
+<tr>
+<td>1</td>
+<td>Hiçbir log okunamadı, rapor yazılamadı, modül adı veya eşik dosyası hatalı ya da <code>--fail-on</code> verilmişken okunamayan log var</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>--fail-on</code> seviyesinde bulgu var (ya da seçenek yanlış yazılmış)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="raporu-okuma">Raporu okuma<a class="headerlink" href="#raporu-okuma" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Sağlık skoru</strong>: 100'den başlar. Her kritik bulgu −20, her uyarı −7 puandır. Kritik bulgu varsa skor yüksek olsa bile etiket en iyi "Dikkat" olur.</li>
+<li><strong>Bulgular</strong> önem ve zaman sırasına dizilir. HTML raporda bir bulguya tıklarsanız tüm grafikler o anı yakınlaştırır.</li>
+<li><strong>Güvenlik değerlendirmesi</strong> sağlık skorundan ayrıdır (Düşük/Orta/Yüksek). Bulgular saldırı kanıtı değil, inceleme gerektiren belirtilerdir.</li>
+<li><strong>ML anomali</strong> bulguları skora dahil edilmez. Kuralların açıklayamadığı bölgeleri işaret eder.</li>
+<li><strong>Harita</strong>: rota, sorunlu bölümler (kırmızı), olaylar (mod, failsafe, crash) ve görev noktaları. Sağ üstten uydu görüntüsüne geçebilirsiniz.</li>
+</ul>
+<h2 id="web-arayuzu">Web arayüzü<a class="headerlink" href="#web-arayuzu" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>fla<span class="w"> </span>web<span class="w">            </span><span class="c1"># http://localhost:8501</span>
+</code></pre></div>
+<p>Logu sürükleyip bırakın. Sekmeler: Özet, Grafikler (zaman aralığı seçimi), Harita, Güvenlik, Ham veri (tablo, sütun grafiği, CSV), Parametreler, Rapor indirme. Birden fazla log yüklerseniz sürü analizi veya öncesi/sonrası karşılaştırma yapılabilir.</p>
+<p>Yüklenen loglar sunucuda kalıcı olarak saklanmaz: geçici bir klasöre yazılır ve web sunucusu kapanınca silinir.
+REST API ise yüklenen dosyayı yanıt verildikten hemen sonra siler.</p>
+<h2 id="oncesi-sonras-karslastrma">Öncesi / sonrası karşılaştırma<a class="headerlink" href="#oncesi-sonras-karslastrma" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>fla<span class="w"> </span>compare<span class="w"> </span>pid_once.bin<span class="w"> </span>pid_sonra.bin
+fla<span class="w"> </span>compare<span class="w"> </span>pid_once.bin<span class="w"> </span>pid_sonra.bin<span class="w"> </span>--profile<span class="w"> </span>large<span class="w">   </span><span class="c1"># iki uçuş da aynı eşiklerle değerlendirilir</span>
+</code></pre></div>
+<p>Skor değişimi, giderilen ve yeni bulgular, 14 metrik (titreşim, takip hatası, motor farkı, hücre voltajı, tüketim, GPS, EKF...) ve parametre farkları gösterilir.</p>
+<h2 id="suru-analizi">Sürü analizi<a class="headerlink" href="#suru-analizi" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>fla<span class="w"> </span>swarm<span class="w"> </span>iha1.bin<span class="w"> </span>iha2.bin<span class="w"> </span>iha3.bin<span class="w"> </span>--min-sep<span class="w"> </span><span class="m">3</span><span class="w"> </span>--out<span class="w"> </span>filo_raporu.html
+fla<span class="w"> </span>swarm<span class="w"> </span>loglar/<span class="w"> </span>--formation<span class="w"> </span>formasyon.json
+fla<span class="w"> </span>swarm<span class="w"> </span>loglar/<span class="w"> </span>--profile<span class="w"> </span>small<span class="w"> </span>-c<span class="w"> </span>benim.yaml<span class="w">   </span><span class="c1"># profil ve kendi eşikleriniz burada da geçerli</span>
+</code></pre></div>
+<p>Loglar GPS zamanıyla senkronize edilir. GPS yoksa ilk arm anına göre yaklaşık hizalanır. Formasyon dosyası örneği (ortalama merkeze göre kuzey/doğu ofsetleri, metre):</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"offsets"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"iha1"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">-10</span><span class="p">],</span><span class="w"> </span><span class="nt">"iha2"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">],</span><span class="w"> </span><span class="nt">"iha3"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">]}}</span>
+</code></pre></div>
+<p>Araç, log dosyasının adıyla (<code>iha1</code>), sistem kimliğiyle (<code>1</code>) veya raporda görünen adla (<code>iha1 (#1)</code>) yazılabilir.
+Hiçbir logla eşleşmeyen ad hatadır ve kullanılabilecek adlar listelenir.</p>
+<h2 id="canl-izleme-fla-live">Canlı izleme (fla live)<a class="headerlink" href="#canl-izleme-fla-live" title="Permanent link">&para;</a></h2>
+<p>Uçuş sırasında telemetri akışını izler ve log analizindeki kuralların canlı sürümleriyle anında uyarır.</p>
+<div class="highlight"><pre><span></span><code>fla<span class="w"> </span>live<span class="w"> </span>udpin:0.0.0.0:14550<span class="w">                  </span><span class="c1"># MAVProxy, Mission Planner veya QGC'nin UDP çıkışı</span>
+fla<span class="w"> </span>live<span class="w"> </span>tcp:127.0.0.1:5760<span class="w"> </span>--request-hz<span class="w"> </span><span class="m">4</span><span class="w">    </span><span class="c1"># SITL'e doğrudan bağlantı</span>
+fla<span class="w"> </span>live<span class="w"> </span>COM5<span class="w"> </span>--baud<span class="w"> </span><span class="m">57600</span><span class="w"> </span>--request-hz<span class="w"> </span><span class="m">4</span><span class="w">     </span><span class="c1"># telemetri telsizi (Linux: /dev/ttyUSB0)</span>
+fla<span class="w"> </span>live<span class="w"> </span>udpin:0.0.0.0:14550<span class="w"> </span>--record<span class="w"> </span>u.tlog<span class="w">  </span><span class="c1"># akışı .tlog olarak kaydet (sonra: fla tlog u.tlog)</span>
+fla<span class="w"> </span>live<span class="w"> </span>ucus.tlog<span class="w">                            </span><span class="c1"># kayıtlı akışı aynı kurallarla yeniden oynat</span>
+fla<span class="w"> </span>live<span class="w"> </span>udpin:0.0.0.0:14550<span class="w"> </span>--json<span class="w">           </span><span class="c1"># her uyarı bir JSON satırı (başka programlara aktarmak için)</span>
+fla<span class="w"> </span>live<span class="w"> </span>udpin:0.0.0.0:14550<span class="w"> </span>--cells<span class="w"> </span><span class="m">6</span><span class="w">        </span><span class="c1"># hücre sayısını elle ver (araçtan öğrenilemiyorsa)</span>
+</code></pre></div>
+<p>Telsiz tek bir programa bağlanabilir. Mission Planner/QGC açıkken onların MAVLink yönlendirme (forwarding)
+özelliğiyle bir UDP portuna kopya gönderin ve <code>fla live</code> ile o portu dinleyin.</p>
+<p><strong>Yalnızca dinler.</strong> <code>fla live</code> araca kendiliğinden hiçbir paket göndermez. ArduPilot ise veriyi ancak bir yer istasyonu
+isterse gönderir. Araca doğrudan bağlanıyorsanız ve başka bir yer istasyonu yoksa <code>--request-hz 4</code> ekleyin: araçtan
+veriyi bu hızda ister (<code>REQUEST_DATA_STREAM</code>), başka komut göndermez. Yer istasyonunun yönlendirdiği akışta gerekmez.
+ArduPlane istenen hızı parametrelerine (<code>SRn_*</code>, ArduPilot 4.7 ve sonrasında <code>MAVn_*</code>) kaydeder; bu, sonraki uçuşlarda da
+geçerli kalır. PX4 veriyi
+kendiliğinden gönderir; içerik ilgili bağlantının <code>MAV_n_MODE</code> ayarına bağlıdır.</p>
+<p>Kopan TCP veya seri bağlantı kendiliğinden yeniden açılır.</p>
+<table>
+<thead>
+<tr>
+<th>Uyarı</th>
+<th>Koşul</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>LIVE_NO_DATA</code></td>
+<td>Heartbeat geliyor ama 10 sn'dir uçuş verisi gelmiyor: kurallar çalışamaz. Yalnızca bir kısmı (titreşim, batarya, GPS ...) eksikse hangisi olduğu bir kez bilgi olarak yazılır</td>
+</tr>
+<tr>
+<td><code>LIVE_VIB_HIGH</code> / <code>LIVE_VIB_CRITICAL</code></td>
+<td>Arm'lıyken 3 sn titreşim medyanı uyarı / kritik eşiğin üstünde (PX4 ölçeği ayrı)</td>
+</tr>
+<tr>
+<td><code>LIVE_VIB_CLIPPING</code></td>
+<td>İvmeölçer clipping sayacı arttı</td>
+</tr>
+<tr>
+<td><code>LIVE_BAT_LOW</code> / <code>LIVE_BAT_CRITICAL</code></td>
+<td>2 sn hücre voltajı medyanı &lt; 3.5 V / &lt; 3.3 V</td>
+</tr>
+<tr>
+<td><code>LIVE_BAT_CELLS_UNSURE</code></td>
+<td>Hücre sayısı araçtan öğrenilemedi ve voltaj iki pakete de uyuyor (uçuş ortasında bağlanınca 19.5 V, dolu 5S de boşalmış 6S de olabilir). <code>--cells</code> ile verin</td>
+</tr>
+<tr>
+<td><code>LIVE_BAT_INVALID</code></td>
+<td>Voltaj bir bataryadan gelemeyecek kadar düşük (hücre başı &lt; 2.0 V, <code>cell_impossible_v</code>): giriş bağlı veya kalibre değil, batarya uyarıları üretilemez</td>
+</tr>
+<tr>
+<td><code>LIVE_GPS_BAD</code></td>
+<td>2 sn boyunca fix &lt; 3D veya &lt; 6 uydu</td>
+</tr>
+<tr>
+<td><code>LIVE_EKF</code> / <code>LIVE_EKF_ELEVATED</code></td>
+<td>EKF varyans oranı &gt; 1 / &gt; 0.8</td>
+</tr>
+<tr>
+<td><code>LIVE_ESC_TEMP_n</code>, <code>LIVE_ESC_DROPOUT</code></td>
+<td>ESC sıcaklığı yüksek; bir motor en az 0.3 sn dururken diğerleri dönüyor veya diğerleri döndükten 3 sn sonra (<code>motor_start_s</code>) hâlâ hiç dönmedi (ArduPilot <code>ESC_TELEMETRY</code>, PX4 <code>ESC_STATUS</code>/<code>ESC_INFO</code>)</td>
+</tr>
+<tr>
+<td><code>LIVE_MOT_SATURATION</code></td>
+<td>Son 10 sn'nin %20'sinden fazlasında motor çıkışı maksimuma yakın</td>
+</tr>
+<tr>
+<td><code>LIVE_ATT_TILT</code></td>
+<td>Eğim &gt; 70°</td>
+</tr>
+<tr>
+<td><code>LIVE_VCC</code></td>
+<td>Uçuş kontrolcüsü beslemesi 4.8–5.5 V dışında (<code>vcc_min</code>, <code>vcc_max</code>)</td>
+</tr>
+<tr>
+<td><code>LIVE_LINK_LOST</code> / <code>LIVE_LINK_RESTORED</code></td>
+<td>3 sn heartbeat yok (arm'lıyken kritik) / bağlantı geri geldi (bilgi)</td>
+</tr>
+<tr>
+<td><code>LIVE_ARMED</code> / <code>LIVE_DISARMED</code></td>
+<td>Araç arm / disarm edildi (bilgi)</td>
+</tr>
+<tr>
+<td><code>LIVE_UNSIGNED</code></td>
+<td>Paketler imzasız</td>
+</tr>
+<tr>
+<td><code>LIVE_STATUSTEXT</code></td>
+<td>Aracın hata/kritik seviyeli mesajları. Araç arm'lı değilken uyarı seviyesindedir</td>
+</tr>
+</tbody>
+</table>
+<p>Aynı uyarı 30 sn içinde tekrarlanmaz. Kritik uyarı olduysa komut 2 çıkış koduyla biter.</p>
+<p>Motor zayıflığı, PID salınımı, rüzgâr sınırı ve GPS aldatma için canlı kural yoktur; bunları uçuştan sonra
+<code>fla analyze</code> bulur.</p>
+<p>Sınırlar log analiziyle aynı eşik dosyasından gelir (<code>-c benim.yaml</code>, <code>--profile</code>). Yalnızca canlı izlemeye ait olanlar
+<code>live:</code> bölümündedir: bağlantı kaybı süresi (<code>heartbeat_timeout_s</code>), veri bekleme süresi (<code>no_data_timeout_s</code>), titreşim
+penceresi (<code>vibration_window_s</code>) ve eğim sınırı (<code>tilt_critical_deg</code>).</p>
+<h2 id="telemetri-baglants-denetimi-tlog">Telemetri bağlantısı denetimi (.tlog)<a class="headerlink" href="#telemetri-baglants-denetimi-tlog" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>fla<span class="w"> </span>tlog<span class="w"> </span>ucus.tlog<span class="w">              </span><span class="c1"># imzalama, MAVLink1, komut kaynakları, bilinmeyen GCS</span>
+fla<span class="w"> </span>tlog<span class="w"> </span>ucus.tlog<span class="w"> </span>--commands<span class="w">   </span><span class="c1"># araca gönderilen tüm komutlar (zaman, kaynak, imza)</span>
+fla<span class="w"> </span>tlog<span class="w"> </span>ucus.tlog<span class="w"> </span>--json<span class="w">       </span><span class="c1"># makine okunur çıktı</span>
+fla<span class="w"> </span>tlog<span class="w"> </span>ucus.tlog<span class="w"> </span>--config<span class="w"> </span>benim.yaml<span class="w">   </span><span class="c1"># kendi eşikleriniz (security: bölümü)</span>
+</code></pre></div>
+<p><code>.tlog</code> dosyaları Mission Planner'da <code>Belgeler/Mission Planner/logs</code>, QGroundControl'de
+<code>Belgeler/QGroundControl/Telemetry</code> klasöründedir.</p>
+<h2 id="ml">ML<a class="headerlink" href="#ml" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>fla<span class="w"> </span>analyze<span class="w"> </span>ucus.bin<span class="w"> </span>--ml<span class="w">                         </span><span class="c1"># hazır model (gerçek PX4 + sentetik normal uçuşlarla eğitilmiş)</span>
+fla<span class="w"> </span>ml<span class="w"> </span>train<span class="w"> </span>normal_ucuslarim/<span class="w"> </span>--model<span class="w"> </span>iforest<span class="w">    </span><span class="c1"># kendi aracınızın NORMAL uçuşlarıyla eğitin (önerilir)</span>
+fla<span class="w"> </span>ml<span class="w"> </span>evaluate<span class="w"> </span>--seeds<span class="w"> </span><span class="m">3</span><span class="w"> </span>-o<span class="w"> </span>degerlendirme.json<span class="w">   </span><span class="c1"># kural / ML / hibrit karşılaştırması</span>
+</code></pre></div>
+<p>Model tipleri: <code>iforest</code> (varsayılan, hızlı), <code>ocsvm</code>, <code>autoencoder</code>, <code>lstm</code> (PyTorch kuruluysa). <code>iforest</code> ve <code>ocsvm</code>
+bir iki saniyede, <code>autoencoder</code> ve <code>lstm</code> paketteki veriyle yaklaşık bir dakikada eğitilir; sonuç önbelleğe alınır.</p>
+<p>Kendi modelinizi en az 5, tercihen 10 ve üstü farklı uçuşla eğitin. Skorun ölçeği, eğitim dışında bırakılan uçuşlarla
+belirlenir; az uçuşla bu ölçek kabadır. Öznitelikler değişen bir sürüme geçerseniz eski modeliniz kullanılmaz ve
+yeniden eğitmeniz istenir.</p>
+<p>Model seçim sırası: <code>--model-path</code> ile verilen dosya → <code>fla ml train</code> ile eğittiğiniz model → paketteki normal
+uçuş verisiyle (gerçek PX4 + sentetik) eğitilen hazır model → (veri yoksa) sentetik uçuşlarla eğitilen model.</p>
+<h3 id="gercek-loglarla-dogrulama">Gerçek loglarla doğrulama<a class="headerlink" href="#gercek-loglarla-dogrulama" title="Permanent link">&para;</a></h3>
+<p>PX4 Flight Review'daki herkese açık, etiketli loglarla kural motorunu ve ML'i kendiniz ölçebilirsiniz:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>scripts/fetch_px4_logs.py<span class="w"> </span>--set<span class="w"> </span>dogrulama<span class="w"> </span>--out<span class="w"> </span>real_logs/dogrulama<span class="w">   </span><span class="c1"># 59 log (~840 MB)</span>
+python<span class="w"> </span>scripts/fetch_px4_logs.py<span class="w"> </span>--set<span class="w"> </span>dogrulama2<span class="w"> </span>--out<span class="w"> </span>real_logs/dogrulama2<span class="w"> </span><span class="c1"># 60 log (~810 MB)</span>
+python<span class="w"> </span>scripts/real_log_benchmark.py<span class="w"> </span>real_logs/dogrulama<span class="w">       </span><span class="c1"># sağlık skoru ve ML için AUC, yanlış alarm oranı</span>
+python<span class="w"> </span>scripts/fetch_px4_logs.py<span class="w"> </span>--set<span class="w"> </span>ayar<span class="w"> </span>--out<span class="w"> </span>real_logs/ayar<span class="w">             </span><span class="c1"># 60 log (~670 MB)</span>
+python<span class="w"> </span>scripts/build_default_model.py<span class="w"> </span>real_logs/ayar<span class="w">           </span><span class="c1"># paketteki hazır model verisini yeniden üret</span>
+</code></pre></div>
+<p>Üç sabit log listesi vardır (<code>scripts/px4_log_sets.json</code>). Eşikler ve hazır model <code>ayar</code> setiyle hazırlandı;
+<code>dogrulama</code> ve <code>dogrulama2</code> setlerindeki uçuşlar bunun için kullanılmadı. Değişikliği <code>ayar</code> setine bakarak yapın,
+gerçekten işe yarayıp yaramadığını diğer ikisiyle ölçün. <code>--set rastgele --seed 7</code> Flight Review'dan yeni bir örnek
+seçer.</p>
+<p>Loglar onları yükleyen kişilere aittir. Yerel doğrulama için kullanın, depoya eklemeyin
+(<code>real_logs/</code> klasörü <code>.gitignore</code> içindedir).</p>
+<h2 id="ornek-veri-ve-veri-seti">Örnek veri ve veri seti<a class="headerlink" href="#ornek-veri-ve-veri-seti" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>fla<span class="w"> </span>scenarios<span class="w">                      </span><span class="c1"># 25 senaryo ve beklenen bulgular</span>
+fla<span class="w"> </span>demo<span class="w"> </span>demo_logs/<span class="w"> </span>--px4<span class="w"> </span>--swarm<span class="w">  </span><span class="c1"># örnek loglar (+ PX4 + sürü) ve analiz</span>
+fla<span class="w"> </span>dataset<span class="w"> </span>veri/<span class="w"> </span>--seeds<span class="w"> </span><span class="m">5</span><span class="w"> </span>--px4<span class="w">  </span><span class="c1"># etiketli veri seti: loglar + labels.json (arıza zaman aralıkları)</span>
+</code></pre></div>
+<h2 id="esikleri-ayarlama">Eşikleri ayarlama<a class="headerlink" href="#esikleri-ayarlama" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>fla<span class="w"> </span>config<span class="w"> </span>init<span class="w"> </span>benim.yaml<span class="w">          </span><span class="c1"># varsayılanları kopyala</span>
+<span class="c1"># benim.yaml'ı düzenleyin; yalnızca değiştirdiğiniz anahtarları bırakmanız yeterli</span>
+fla<span class="w"> </span>analyze<span class="w"> </span>ucus.bin<span class="w"> </span>-c<span class="w"> </span>benim.yaml
+fla<span class="w"> </span>config<span class="w"> </span>show<span class="w"> </span>battery<span class="w"> </span>-p<span class="w"> </span>liion<span class="w">    </span><span class="c1"># geçerli değerleri gör</span>
+</code></pre></div>
+<p>Tanınmayan bölüm veya anahtar (yazım hatası) en yakın geçerli adla birlikte uyarı olarak gösterilir. Yanlış türde
+değer (ör. <code>3,6</code> yerine <code>3.6</code>) hatadır. <code>FLA_CONFIG</code> ortam değişkeni aynı dosyayı her komutta kullanır; <code>fla web</code> ve
+<code>fla api</code> de onu okur.</p>
+<p>Uçuşta bilerek değiştirdiğiniz parametreler güvenlik bulgusu üretmesin istiyorsanız adlarını veya kalıplarını yazın:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">security</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">param_change_whitelist</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"ATC_RAT_*"</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="s">"PSC_POSXY_P"</span><span class="p p-Indicator">]</span>
+</code></pre></div>
+<h2 id="yerel-llm-ile-ozet-ve-soru">Yerel LLM ile özet ve soru<a class="headerlink" href="#yerel-llm-ile-ozet-ve-soru" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>fla<span class="w"> </span>analyze<span class="w"> </span>ucus.bin<span class="w"> </span>--llm<span class="w">                                </span><span class="c1"># Türkçe özet (Ollama)</span>
+fla<span class="w"> </span>ask<span class="w"> </span>ucus.bin<span class="w"> </span><span class="s2">"Bataryam neden erken bitti?"</span>
+<span class="nv">FLA_LLM_URL</span><span class="o">=</span><span class="m">192</span>.168.1.20:11434<span class="w"> </span>fla<span class="w"> </span>ask<span class="w"> </span>ucus.bin<span class="w"> </span><span class="s2">"..."</span><span class="w">     </span><span class="c1"># başka bir makinedeki sunucu; http:// yazmak şart değil</span>
+</code></pre></div>
+<p>Sunucu yoksa ya da bir <code>FLA_LLM_*</code> ayarı hatalıysa neyin yanlış olduğu yazılır; <code>fla analyze</code> bu durumda da şablon
+özetle tamamlanır. Kurulum ve ayarlar: <a href="../kurulum/">Kurulum</a>.</p>
+<h2 id="python-api">Python API<a class="headerlink" href="#python-api" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">fla</span><span class="w"> </span><span class="kn">import</span> <span class="n">analyze_file</span><span class="p">,</span> <span class="n">load_log</span>
+
+<span class="n">result</span> <span class="o">=</span> <span class="n">analyze_file</span><span class="p">(</span><span class="s2">"ucus.bin"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">score</span><span class="p">,</span> <span class="n">result</span><span class="o">.</span><span class="n">score_label</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">result</span><span class="o">.</span><span class="n">findings</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">f</span><span class="o">.</span><span class="n">severity</span><span class="o">.</span><span class="n">label_tr</span><span class="p">,</span> <span class="n">f</span><span class="o">.</span><span class="n">code</span><span class="p">,</span> <span class="n">f</span><span class="o">.</span><span class="n">title</span><span class="p">,</span> <span class="n">f</span><span class="o">.</span><span class="n">t_start</span><span class="p">)</span>
+
+<span class="n">log</span> <span class="o">=</span> <span class="n">load_log</span><span class="p">(</span><span class="s2">"ucus.bin"</span><span class="p">)</span>  <span class="c1"># FlightLog: log.vibration, log.battery, log.gps ... (pandas DataFrame)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">log</span><span class="o">.</span><span class="n">vibration</span><span class="o">.</span><span class="n">describe</span><span class="p">())</span>
+</code></pre></div>
+<h2 id="rest-api">REST API<a class="headerlink" href="#rest-api" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>fla<span class="w"> </span>api<span class="w">        </span><span class="c1"># http://127.0.0.1:8000/docs</span>
+curl<span class="w"> </span>-F<span class="w"> </span><span class="s2">"file=@ucus.bin"</span><span class="w"> </span><span class="s2">"http://127.0.0.1:8000/analyze?ml=false"</span>
+curl<span class="w"> </span>-F<span class="w"> </span><span class="s2">"file=@ucus.bin"</span><span class="w"> </span><span class="s2">"http://127.0.0.1:8000/report?format=pdf"</span><span class="w"> </span>-o<span class="w"> </span>rapor.pdf
+curl<span class="w"> </span>-F<span class="w"> </span><span class="s2">"file=@ucus.tlog"</span><span class="w"> </span><span class="s2">"http://127.0.0.1:8000/tlog"</span><span class="w">          </span><span class="c1"># telemetri güvenlik denetimi</span>
+</code></pre></div>
+<p>Web arayüzüne (<code>fla web</code>) <code>.tlog</code> yüklerseniz aynı denetim bir sayfada gösterilir.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.sections", "content.code.copy", "search.highlight"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Kopyaland\u0131", "clipboard.copy": "Kopyala", "search.result.more.one": "Bu sayfada 1 tane daha", "search.result.more.other": "Bu sayfada # tane daha", "search.result.none": "E\u015fle\u015fen dok\u00fcman bulunamad\u0131", "search.result.one": "1 dok\u00fcman bulundu", "search.result.other": "# dok\u00fcman bulundu", "search.result.placeholder": "Aramaya ba\u015flamak i\u00e7in yaz\u0131n", "search.result.term.missing": "Eksik", "select.version": "Versiyon se\u00e7"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
